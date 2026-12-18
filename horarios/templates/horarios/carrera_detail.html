@@ -117,20 +117,18 @@
                   {% endfor %}
                   {% for b in dia.bloques %}
                     <div class="cal-block {{ b.color }}"
-                         style="top:{{ b.top }}px; height:{{ b.height }}px;"
-                         title="{{ b.materia }} ({{ col.plan.nombre_corto }}){% if b.docente %} — {{ b.docente }}{% endif %}{% if b.aula %} | {{ b.aula }}{% endif %}">
+                         style="top:{{ b.top }}px; height:{{ b.height }}px;{% if b.carriles > 1 %} left:calc({{ b.izq }}% + 2px); width:calc({{ b.ancho }}% - 4px); right:auto;{% endif %}"
+                         title="{{ b.materia }} ({{ col.plan.nombre_corto }}){% if b.docente %} — {{ b.docente }}{% endif %}{% if b.aulas_completas %} | {{ b.aulas_completas }}{% endif %}">
                       <div class="cal-block-name">{{ b.materia }}</div>
-                      {% if b.aula and b.height < 54 %}
-                        {# Bloque corto: el aula va al lado del horario para que no se pierda #}
-                        <div class="cal-block-meta">{{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }} · <strong>{{ b.aula.nombre }}</strong></div>
+                      {% if b.aulas and b.height < 54 %}
+                        {# Bloque corto: las aulas van al lado del horario para que no se pierdan #}
+                        <div class="cal-block-meta">{{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }} · <strong>{{ b.aulas_texto }}</strong></div>
                       {% else %}
                         <div class="cal-block-meta">{{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}</div>
-                        {% if b.aula %}
-                          <div class="cal-block-aula"><i class="bi bi-door-open"></i>{{ b.aula.nombre }}</div>
-                          {% if b.height >= 69 %}<div class="cal-block-lugar">{{ b.aula.lugar }}</div>{% endif %}
-                        {% endif %}
+                        {% for a in b.aulas %}<div class="cal-block-aula"><i class="bi bi-door-open"></i>{{ a.nombre }}</div>{% endfor %}
+                        {% if b.mostrar_lugar %}<div class="cal-block-lugar">{{ b.lugar }}</div>{% endif %}
                       {% endif %}
-                      {% if b.docente and b.height >= 84 %}
+                      {% if b.mostrar_docente %}
                         <div class="cal-block-meta">{{ b.docente }}</div>
                       {% endif %}
                     </div>

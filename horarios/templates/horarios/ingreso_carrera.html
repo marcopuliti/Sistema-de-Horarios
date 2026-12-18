@@ -37,10 +37,15 @@
 <h2 class="h4 mb-3"><i class="bi bi-calculator"></i> Curso de ingreso en Matemática</h2>
 {% if matematica %}
   <ul class="list-group shadow-sm mb-4" style="max-width: 640px;">
-    {% for b in matematica %}
-      <li class="list-group-item d-flex justify-content-between flex-wrap gap-2">
-        <span class="fw-semibold">{{ b.get_dia_semana_display }} · {{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}</span>
-        <span class="text-muted">{% if b.aula %}<i class="bi bi-door-open"></i> {{ b.aula }}{% else %}Aula a confirmar{% endif %}</span>
+    {% for g in matematica %}
+      <li class="list-group-item">
+        <div class="fw-semibold">{{ g.dia }} · {{ g.hora_inicio|time:"H:i" }}–{{ g.hora_fin|time:"H:i" }}
+          {% if g.aulas|length > 1 %}<span class="badge bg-primary fw-normal ms-1">{{ g.aulas|length }} comisiones, elegí una</span>{% endif %}
+        </div>
+        <div class="small text-muted">
+          {% for a in g.aulas %}<i class="bi bi-door-open"></i> {{ a }}{% if not forloop.last %}<br>{% endif %}
+          {% empty %}Aula a confirmar{% endfor %}
+        </div>
       </li>
     {% endfor %}
   </ul>

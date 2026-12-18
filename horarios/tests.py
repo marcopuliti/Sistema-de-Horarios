@@ -1257,7 +1257,7 @@ class ConsultasIngresoTests(TestCase):
             self.assertContains(resp, 'Bloque I – Planta baja – Aula 36')
             self.assertContains(resp, 'Bloque II – Planta baja – Aula 51')
             self.assertContains(resp, 'Clase de consulta')  # también en la grilla semanal
-            self.assertContains(resp, '2 aulas')
+            self.assertContains(resp, '<i class="bi bi-door-open"></i>Aula 51</div>')
 
         # Editar: dejar una sola aula
         self.client.post(reverse('consulta_editar', args=[consulta.pk]), {
@@ -1520,3 +1520,90 @@ class DuracionPorPlanTests(TestCase):
         self.assertEqual(Carrera.objects.get(codigo='DOS01').planes.get().duracion_anos, 2)
         self.assertNotIn('duracion_plan', self.client.get(
             reverse('carrera_edit', args=[self.carrera.pk])).context['form'].fields)
+
+
+class GrillaSemanalTests(TestCase):
+    def setUp(self):
+        self.carrera = Carrera.objects.create(nombre='Ingeniería en Informática Grilla', codigo='GRI01')
+        self.plan = _plan(self.carrera)
+        self.aulas = [Aula.objects.create(ubicacion='Bloque IV', planta='Planta baja', nombre=f'Aula {n}')
+                      for n in (30, 31, 32)]
+
+    def _horario(self, nombre, bloques):
+        m = Materia.objects.create(plan=self.plan, nombre=nombre, ano=1, cuatrimestre=1)
+        h = Horario.objects.create(materia=m, primer_dia_actividades=datetime.date(2027, 3, 9))
+        for dia, inicio, fin, aula in bloques:
+            HorarioBloque.objects.create(horario=h, dia_semana=dia, hora_inicio=inicio, hora_fin=fin, aula=aula)
+
+    def _bloques_lunes(self, resp):
+        return next(d for d in resp.context['columnas'][0]['horarios_agrupados'] if d['dia'] == 'lunes')['bloques']
+
+    def test_rango_de_8_a_20_y_se_estira(self):
+        self._horario('Álgebra', [('lunes', datetime.time(10), datetime.time(12), self.aulas[0])])
+        url = reverse('carrera_detail', args=[self.carrera.pk])
+        etiquetas = [t['label'] for t in self.client.get(url, {'ano': 1}).context['time_labels']]
+        self.assertEqual((etiquetas[0], etiquetas[-1]), ('08:00', '20:00'))
+
+        self._horario('Física', [('martes', datetime.time(7), datetime.time(9), None),
+                                 ('jueves', datetime.time(20), datetime.time(22), None)])
+        etiquetas = [t['label'] for t in self.client.get(url, {'ano': 1}).context['time_labels']]
+        self.assertEqual((etiquetas[0], etiquetas[-1]), ('07:00', '22:00'))
+
+    def test_comisiones_en_un_bloque_y_superpuestas_lado_a_lado(self):
+        # Misma materia, mismo horario, tres aulas: un solo bloque con las tres
+        self._horario('Matemática', [('lunes', datetime.time(8), datetime.time(10), a) for a in self.aulas])
+        # Otra materia superpuesta: va al lado
+        self._horario('Química', [('lunes', datetime.time(9), datetime.time(11), None)])
+        resp = self.client.get(reverse('carrera_detail', args=[self.carrera.pk]), {'ano': 1})
+        bloques = self._bloques_lunes(resp)
+        self.assertEqual([b['materia'] for b in bloques], ['Matemática', 'Química'])
+        mate = bloques[0]
+        self.assertEqual([a.nombre for a in mate['aulas']], ['Aula 30', 'Aula 31', 'Aula 32'])
+        self.assertEqual(mate['lugar'], 'Bloque IV · Planta baja')
+        self.assertEqual([(b['carriles'], b['izq'], b['ancho']) for b in bloques],
+                         [(2, '0.000', '50.000'), (2, '50.000', '50.000')])
+        html = resp.content.decode()
+        for n in (30, 31, 32):
+            self.assertIn(f'<i class="bi bi-door-open"></i>Aula {n}</div>', html)
+        self.assertIn('left:calc(50.000% + 2px)', html)  # con punto aunque el idioma sea es-ar
+
+    def test_ingreso_con_tres_comisiones(self):
+        from .models import BloqueIngreso
+        for aula in self.aulas:
+            BloqueIngreso.objects.create(carrera=self.carrera, tipo='matematica', dia_semana='lunes',
+                                         hora_inicio=datetime.time(8), hora_fin=datetime.time(10), aula=aula)
+        resp = self.client.get(reverse('ingreso_carrera', args=[self.carrera.pk]))
+        self.assertContains(resp, '3 comisiones, elegí una')
+        self.assertEqual(len(resp.context['matematica']), 1)
+        lunes = next(d for d in resp.context['calendario']['dias'] if d['dia'] == 'lunes')['bloques']
+        self.assertEqual(len(lunes), 1)
+        self.assertEqual(len(lunes[0]['aulas']), 3)
+        self.assertEqual(lunes[0]['carriles'], 1)
+        for n in (30, 31, 32):
+            self.assertContains(resp, f'<i class="bi bi-door-open"></i>Aula {n}</div>')
+
+    def test_calendario_del_aula(self):
+        url = reverse('aula_detail', args=[self.aulas[0].pk])
+        self.assertContains(self.client.get(url), 'No hay horarios cargados')  # sin bloques: aviso, no grilla vacía
+        self._horario('Matemática', [('lunes', datetime.time(8), datetime.time(10), self.aulas[0])])
+        resp = self.client.get(url)
+        self.assertContains(resp, 'Matemática')
+        self.assertEqual(resp.context['time_labels'][-1]['label'], '20:00')
+
+
+class PantallasComisionesTests(TestCase):
+    def test_tres_comisiones_en_una_fila(self):
+        from PIL import Image, ImageDraw
+        from .models import BloqueIngreso
+        from .pantallas import _fuente, _texto_aula, filas_matematica
+        carrera = Carrera.objects.create(nombre='Ingeniería en Informática TV', codigo='ITV01')
+        aulas = [Aula.objects.create(ubicacion='Bloque II', planta='Planta baja', nombre=f'Aula {n}') for n in (51, 57, 58)]
+        for aula in aulas:
+            BloqueIngreso.objects.create(carrera=carrera, tipo='matematica', dia_semana='lunes',
+                                         hora_inicio=datetime.time(10, 30), hora_fin=datetime.time(13), aula=aula)
+        filas = next(g for g in filas_matematica() if g[0]['carrera'] == carrera.nombre)
+        self.assertEqual(len(filas), 1)
+        self.assertEqual(filas[0]['horario'], '10:30 – 13:00')
+        d = ImageDraw.Draw(Image.new('RGB', (10, 10)))
+        self.assertEqual(_texto_aula(d, filas[0]['aula'], _fuente(30), 600), 'Aulas 51 / 57 / 58 · Bloque II')
+        self.assertEqual(_texto_aula(d, filas[0]['aula'], _fuente(30), 300), 'Aulas 51 / 57 / 58')

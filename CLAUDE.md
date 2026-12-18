@@ -253,6 +253,12 @@ change or add views:
   selected year, default plan first (`Carrera.plan_a_mostrar()`). Carreras have at most two plans. All
   columns share one time range so rows line up, and with two columns the template adds `cal-compacto`
   (narrower days, side by side from `xl`, stacked below that). `aula_detail` still has its own copy of the logic.
+  Every weekly grid (`carrera_detail`, `aula_detail` and the ingreso page) runs from 08:00 to 20:00 by default and stretches when
+  a block falls outside that range (`_rango_grilla`). `_fusionar_comisiones` merges entries with the same name, day and time into one
+  entry whose `aulas` list holds every classroom (the commissions students can choose from). `_posicionar` sets
+  `mostrar_lugar`/`mostrar_docente` from the space left, and `_repartir_carriles` puts genuinely overlapping blocks side by side
+  (`carriles`, `izq`, `ancho`). The percentages are pre-formatted strings, because the es-ar locale would print `33,33` and break the CSS.
+  The ingreso list and the TV screens group commissions the same way ("3 comisiones, elegí una", "Aulas 51 / 57 / 58").
   Inside a block the classroom has its own line (`cal-block-aula`, door icon plus `aula.nombre`), with `aula.lugar`
   ("Bloque I · Planta baja") below it when the block is at least 69 px tall. Blocks under 54 px put the classroom name next to the
   time. The full `str(aula)` stays in the tooltip.

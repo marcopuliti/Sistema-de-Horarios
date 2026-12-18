@@ -164,43 +164,13 @@ def aula_detail(request, pk):
         del entry['_docente_obj']
         bloques_por_dia.setdefault(dia, []).append(entry)
 
-    dias_ordenados = sorted(bloques_por_dia.keys(), key=lambda d: DIA_ORDER.get(d, 99))
-    for dia in dias_ordenados:
-        bloques_por_dia[dia].sort(key=lambda b: b['hora_inicio'])
-
-    all_blocks = [b for blocks in bloques_por_dia.values() for b in blocks]
-
-    if all_blocks:
-        min_min = min(b['hora_inicio'].hour * 60 + b['hora_inicio'].minute for b in all_blocks)
-        max_min = max(b['hora_fin'].hour * 60 + b['hora_fin'].minute for b in all_blocks)
-        min_min = (min_min // 60) * 60
-        max_min = ((max_min + 59) // 60) * 60
-        total_height = (max_min - min_min) * _CAL_PX_PER_HOUR // 60
-        time_labels = [
-            {'label': f"{h:02d}:00", 'top': (h * 60 - min_min) * _CAL_PX_PER_HOUR // 60}
-            for h in range(min_min // 60, max_min // 60 + 1)
-        ]
-        materias_unicas = sorted({b['materia'] for b in all_blocks})
-        color_map = {m: _CAL_COLORS[i % len(_CAL_COLORS)] for i, m in enumerate(materias_unicas)}
-        for blocks in bloques_por_dia.values():
-            for b in blocks:
-                start_m = b['hora_inicio'].hour * 60 + b['hora_inicio'].minute
-                end_m   = b['hora_fin'].hour * 60 + b['hora_fin'].minute
-                b['top']    = (start_m - min_min) * _CAL_PX_PER_HOUR // 60
-                b['height'] = max(28, (end_m - start_m) * _CAL_PX_PER_HOUR // 60)
-                b['color']  = color_map[b['materia']]
-    else:
-        total_height = 0
-        time_labels  = []
-
-    todos_los_dias = [dia for dia, _ in HorarioBloque.DIA_CHOICES]
-    horarios_agrupados = [
-        {'dia': dia, 'dia_display': _DIA_DISPLAY[dia], 'bloques': bloques_por_dia.get(dia, [])}
-        for dia in todos_los_dias
-    ]
+    todos = [b for lista in bloques_por_dia.values() for b in lista]
+    min_min, total_height, time_labels = _rango_grilla(todos)
+    horarios_agrupados = _posicionar(bloques_por_dia, min_min)
 
     return render(request, 'horarios/aula_detail.html', {
         'aula':              aula,
+        'hay_bloques':       bool(todos),
         'horarios_agrupados': horarios_agrupados,
         'time_labels':       time_labels,
         'total_height':      total_height,
@@ -215,29 +185,93 @@ def _entero(valor, por_defecto):
 
 
 def _bloques_por_dia(horarios):
-    """{dia: [entrada, ...]} con los bloques de los horarios dados, ordenados por hora."""
+    """{dia: [entrada, ...]} con los bloques de los horarios dados, ordenados por hora. Las
+    comisiones (misma materia, mismo día y horario, distinta aula) quedan en una sola entrada."""
     bloques_por_dia = {}
     for h in horarios:
         for bloque in h.bloques.all():
             bloques_por_dia.setdefault(bloque.dia_semana, []).append({
                 'materia': h.materia.nombre,
                 'docente': _nombre_docente(h.materia.docente),
-                'aula': bloque.aula,
+                'aulas': [bloque.aula] if bloque.aula else [],
                 'primer_dia': h.primer_dia_actividades,
                 'hora_inicio': bloque.hora_inicio,
                 'hora_fin': bloque.hora_fin,
             })
-    for bloques in bloques_por_dia.values():
-        bloques.sort(key=lambda b: b['hora_inicio'])
-    return bloques_por_dia
+    return _fusionar_comisiones(bloques_por_dia)
+
+
+def _fusionar_comisiones(bloques_por_dia):
+    """Junta las entradas con la misma materia, día y horario (comisiones en distintas aulas)
+    en una sola con todas sus aulas; así no se dibujan una encima de la otra."""
+    resultado = {}
+    for dia, entradas in bloques_por_dia.items():
+        por_clave = {}
+        for e in entradas:
+            clave = (e['materia'], e['hora_inicio'], e['hora_fin'])
+            if clave not in por_clave:
+                por_clave[clave] = {**e, 'aulas': list(e.get('aulas', []))}
+                continue
+            unida = por_clave[clave]
+            for aula in e.get('aulas', []):
+                if all(a.pk != aula.pk for a in unida['aulas']):
+                    unida['aulas'].append(aula)
+            if unida.get('docente') != e.get('docente'):
+                unida['docente'] = ''
+        resultado[dia] = sorted(por_clave.values(), key=lambda b: (b['hora_inicio'], b['hora_fin']))
+    return resultado
 
 
 def _minutos(t):
     return t.hour * 60 + t.minute
 
 
+_CAL_INICIO, _CAL_FIN = 8 * 60, 20 * 60  # la grilla muestra siempre de 8 a 20
+
+
+def _rango_grilla(entradas):
+    """(min_min, total_height, time_labels): de 8:00 a 20:00, estirado si algún bloque queda afuera."""
+    min_min = min([_CAL_INICIO] + [_minutos(b['hora_inicio']) // 60 * 60 for b in entradas])
+    max_min = max([_CAL_FIN] + [(_minutos(b['hora_fin']) + 59) // 60 * 60 for b in entradas])
+    total_height = (max_min - min_min) * _CAL_PX_PER_HOUR // 60
+    time_labels = [
+        {'label': f"{h:02d}:00", 'top': (h * 60 - min_min) * _CAL_PX_PER_HOUR // 60}
+        for h in range(min_min // 60, max_min // 60 + 1)
+    ]
+    return min_min, total_height, time_labels
+
+
+def _repartir_carriles(bloques):
+    """Bloques del mismo día que se superponen van lado a lado: a cada uno le asigna `izq` y
+    `ancho` (porcentajes como texto con punto, para el CSS) y `carriles` (cuántos comparten)."""
+    def cerrar(grupo):
+        carriles = max(b['_carril'] for b in grupo) + 1
+        for b in grupo:
+            b['carriles'] = carriles
+            b['izq'] = f"{b['_carril'] * 100 / carriles:.3f}"
+            b['ancho'] = f"{100 / carriles:.3f}"
+
+    grupo, fines, fin_grupo = [], [], None
+    for b in sorted(bloques, key=lambda b: (b['hora_inicio'], b['hora_fin'])):
+        inicio, fin = _minutos(b['hora_inicio']), _minutos(b['hora_fin'])
+        if grupo and inicio >= fin_grupo:
+            cerrar(grupo)
+            grupo, fines, fin_grupo = [], [], None
+        carril = next((i for i, f in enumerate(fines) if f <= inicio), len(fines))
+        if carril == len(fines):
+            fines.append(fin)
+        else:
+            fines[carril] = fin
+        b['_carril'] = carril
+        grupo.append(b)
+        fin_grupo = fin if fin_grupo is None else max(fin_grupo, fin)
+    if grupo:
+        cerrar(grupo)
+
+
 def _posicionar(bloques_por_dia, min_min):
-    """Calcula top/height/color de cada bloque relativo al inicio de la grilla (min_min)."""
+    """Calcula top/height/color de cada bloque relativo al inicio de la grilla (min_min), qué
+    líneas entran (aulas, edificio, docente) y reparte lado a lado los que se superponen."""
     todos = [b for bloques in bloques_por_dia.values() for b in bloques]
     materias_unicas = sorted({b['materia'] for b in todos})
     color_map = {m: _CAL_COLORS[i % len(_CAL_COLORS)] for i, m in enumerate(materias_unicas)}
@@ -246,6 +280,18 @@ def _posicionar(bloques_por_dia, min_min):
         b['top'] = (inicio - min_min) * _CAL_PX_PER_HOUR // 60
         b['height'] = max(28, (fin - inicio) * _CAL_PX_PER_HOUR // 60)
         b['color'] = color_map[b['materia']]
+        aulas = b.setdefault('aulas', [])
+        lugares = {a.lugar for a in aulas}
+        b['lugar'] = lugares.pop() if len(lugares) == 1 else ''
+        b['aulas_texto'] = ' / '.join(a.nombre for a in aulas)
+        b['aulas_completas'] = ', '.join(str(a) for a in aulas)
+        # Alto de cada línea ≈ 15 px (nombre 16, más 8 de margen): nombre y horario siempre
+        usado = 8 + 16 + 15 + 15 * len(aulas)
+        b['mostrar_lugar'] = bool(b['lugar']) and b['height'] >= usado + 15
+        usado += 15 if b['mostrar_lugar'] else 0
+        b['mostrar_docente'] = bool(b.get('docente')) and b['height'] >= usado + 15
+    for bloques in bloques_por_dia.values():
+        _repartir_carriles(bloques)
     # Siempre todos los días de la semana, tengan bloques o no
     return [
         {'dia': dia, 'dia_display': _DIA_DISPLAY[dia], 'bloques': bloques_por_dia.get(dia, [])}
@@ -289,18 +335,9 @@ def carrera_detail(request, pk):
     por_plan = {p.pk: _bloques_por_dia([h for h in horarios if h.materia.plan_id == p.pk])
                 for p in planes_que_dictan}
 
-    # Mismo rango horario en todas las columnas para que queden alineadas
+    # Mismo rango horario en todas las columnas (de 8 a 20, o más si hace falta) para que queden alineadas
     todos = [b for dias in por_plan.values() for bloques in dias.values() for b in bloques]
-    if todos:
-        min_min = min(_minutos(b['hora_inicio']) for b in todos) // 60 * 60
-        max_min = (max(_minutos(b['hora_fin']) for b in todos) + 59) // 60 * 60
-        total_height = (max_min - min_min) * _CAL_PX_PER_HOUR // 60
-        time_labels = [
-            {'label': f"{h:02d}:00", 'top': (h * 60 - min_min) * _CAL_PX_PER_HOUR // 60}
-            for h in range(min_min // 60, max_min // 60 + 1)
-        ]
-    else:
-        min_min, total_height, time_labels = 0, 0, []
+    min_min, total_height, time_labels = _rango_grilla(todos)
 
     columnas = []
     for plan in planes_que_dictan:
@@ -333,36 +370,37 @@ def carrera_detail(request, pk):
 
 def _calendario_ingreso(bloques, consultas=()):
     """Arma la grilla semanal (mismo formato que el calendario de carrera) para los bloques de
-    ingreso de una carrera y las clases de consulta (comunes a todas)."""
+    ingreso de una carrera y las clases de consulta (comunes a todas). Las comisiones del mismo
+    horario en distintas aulas quedan en un solo bloque con todas las aulas."""
     bloques_por_dia = {}
     for b in bloques:
         bloques_por_dia.setdefault(b.dia_semana, []).append({
-            'materia': b.get_tipo_display(), 'docente': '', 'aula': b.aula,
+            'materia': b.get_tipo_display(), 'docente': '', 'aulas': [b.aula] if b.aula else [],
             'hora_inicio': b.hora_inicio, 'hora_fin': b.hora_fin,
         })
     for c in consultas:
-        aulas = list(c.aulas.all())
         bloques_por_dia.setdefault(c.dia_semana, []).append({
-            'materia': 'Clase de consulta', 'docente': '',
-            'aula': f'{len(aulas)} aula{"s" if len(aulas) != 1 else ""}' if aulas else '',
-            'detalle': ', '.join(str(a) for a in aulas),
+            'materia': 'Clase de consulta', 'docente': '', 'aulas': list(c.aulas.all()),
             'hora_inicio': c.hora_inicio, 'hora_fin': c.hora_fin,
         })
+    bloques_por_dia = _fusionar_comisiones(bloques_por_dia)
     todos = [b for lista in bloques_por_dia.values() for b in lista]
     if not todos:
         return None
-    min_min = min(_minutos(b['hora_inicio']) for b in todos) // 60 * 60
-    max_min = (max(_minutos(b['hora_fin']) for b in todos) + 59) // 60 * 60
-    for lista in bloques_por_dia.values():
-        lista.sort(key=lambda b: b['hora_inicio'])
-    return {
-        'dias': _posicionar(bloques_por_dia, min_min),
-        'total_height': (max_min - min_min) * _CAL_PX_PER_HOUR // 60,
-        'time_labels': [
-            {'label': f"{h:02d}:00", 'top': (h * 60 - min_min) * _CAL_PX_PER_HOUR // 60}
-            for h in range(min_min // 60, max_min // 60 + 1)
-        ],
-    }
+    min_min, total_height, time_labels = _rango_grilla(todos)
+    return {'dias': _posicionar(bloques_por_dia, min_min), 'total_height': total_height, 'time_labels': time_labels}
+
+
+def _agrupar_comisiones(bloques):
+    """Bloques de ingreso del mismo día y horario → una línea con todas sus aulas (comisiones)."""
+    grupos = {}
+    for b in bloques:
+        g = grupos.setdefault((b.dia_semana, b.hora_inicio, b.hora_fin), {
+            'dia_clave': b.dia_semana, 'dia': b.get_dia_semana_display(),
+            'hora_inicio': b.hora_inicio, 'hora_fin': b.hora_fin, 'aulas': []})
+        if b.aula and b.aula not in g['aulas']:
+            g['aulas'].append(b.aula)
+    return sorted(grupos.values(), key=lambda g: (DIA_ORDER.get(g['dia_clave'], 99), g['hora_inicio']))
 
 
 def ingreso_publico(request):
@@ -380,7 +418,7 @@ def ingreso_carrera(request, pk):
     consultas = _consultas_ordenadas()
     return render(request, 'horarios/ingreso_carrera.html', {
         'carrera': carrera,
-        'matematica': sorted(matematica, key=lambda b: (DIA_ORDER.get(b.dia_semana, 99), b.hora_inicio)),
+        'matematica': _agrupar_comisiones(matematica),
         'consultas': consultas,
         'calendario': _calendario_ingreso(matematica, consultas),
         'taller': taller,

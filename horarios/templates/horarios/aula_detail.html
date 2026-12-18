@@ -72,7 +72,7 @@
 </div>
 
 <!-- Calendario semanal -->
-{% if total_height > 0 %}
+{% if hay_bloques %}
   <div class="cal-scroll shadow-sm">
     <div class="cal-inner">
 
@@ -107,7 +107,7 @@
               <!-- Bloques de materias -->
               {% for b in col.bloques %}
                 <div class="cal-block {{ b.color }}"
-                     style="top:{{ b.top }}px; height:{{ b.height }}px;"
+                     style="top:{{ b.top }}px; height:{{ b.height }}px;{% if b.carriles > 1 %} left:calc({{ b.izq }}% + 2px); width:calc({{ b.ancho }}% - 4px); right:auto;{% endif %}"
                      title="{{ b.materia }}{% if b.docente %} — {{ b.docente }}{% endif %}">
                   <div class="cal-block-name">{{ b.materia }}</div>
                   <div class="cal-block-meta">

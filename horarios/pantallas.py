@@ -41,6 +41,7 @@ ABREVIATURAS = [
     ('Ingeniería ', 'Ing. '),
     ('Ciencias ', 'Cs. '),
     (' con Orientación en ', ' – '),
+    ('Sistemas de Información Geográfica', 'SIG'),
 ]
 
 # Columnas de cada contenido: (título, clave de la fila, x, ancho, color, negrita, tamaño)
@@ -111,12 +112,18 @@ def filas_matematica():
     for carrera in Carrera.objects.order_by('nombre').prefetch_related('bloques_ingreso__aula'):
         bloques = sorted((b for b in carrera.bloques_ingreso.all() if b.tipo == BloqueIngreso.MATEMATICA),
                          key=lambda b: (orden_dia.get(b.dia_semana, 99), b.hora_inicio))
+        # Comisiones del mismo día y horario en distintas aulas: una sola fila con todas las aulas
+        franjas = {}
+        for b in bloques:
+            aulas = franjas.setdefault((b.dia_semana, b.hora_inicio, b.hora_fin), [])
+            if b.aula and b.aula not in aulas:
+                aulas.append(b.aula)
         filas = [{
             'principal': carrera.nombre, 'carrera': carrera.nombre,
-            'dia': dias[b.dia_semana].upper(),
-            'horario': f'{b.hora_inicio:%H:%M} – {b.hora_fin:%H:%M}',
-            'aula': b.aula,
-        } for b in bloques] or [{'principal': carrera.nombre, 'carrera': carrera.nombre, 'dia': '',
+            'dia': dias[dia].upper(),
+            'horario': f'{inicio:%H:%M} – {fin:%H:%M}',
+            'aula': aulas,
+        } for (dia, inicio, fin), aulas in franjas.items()] or [{'principal': carrera.nombre, 'carrera': carrera.nombre, 'dia': '',
                                  'horario': 'A CONFIRMAR', 'aula': None}]
         grupos.append(filas)
     return grupos
@@ -201,7 +208,29 @@ def paginar(grupos, por_pantalla=FILAS_POR_PANTALLA):
 
 # ─── Dibujo ───────────────────────────────────────────────────────────────────
 
+def _opciones_varias_aulas(aulas):
+    """Textos posibles para varias aulas (comisiones), del más completo al más corto:
+    'Aulas 51 / 57 / 58 · Bloque II' (si comparten edificio) y 'Aulas 51 / 57 / 58'."""
+    nombres = [a.nombre for a in aulas]
+    if all(n.lower().startswith('aula ') for n in nombres):
+        corto = 'Aulas ' + ' / '.join(n[5:] for n in nombres)
+    else:
+        corto = ' / '.join(nombres)
+    edificios = {a.ubicacion for a in aulas}
+    return ([f'{corto} · {edificios.pop()}'] if len(edificios) == 1 else []) + [corto]
+
+
 def _texto_aula(draw, aula, fuente, ancho):
+    if isinstance(aula, list):  # lista de aulas de una franja
+        if not aula:
+            return ''
+        if len(aula) > 1:
+            opciones = _opciones_varias_aulas(aula)
+            for texto in opciones:
+                if draw.textlength(texto, font=fuente) <= ancho:
+                    return texto
+            return _ajustar(draw, opciones[-1], fuente, ancho)
+        aula = aula[0]
     if aula is None:
         return ''
     for texto in (f'{aula.nombre} · {aula.lugar}', f'{aula.nombre} · {aula.ubicacion}', aula.nombre):
