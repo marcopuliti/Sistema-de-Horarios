@@ -94,8 +94,8 @@ Never read or commit `.env`. `backup.sql` / `backup_neon.sql` are committed Post
 ## Data model (`horarios/models.py`)
 
 ```
-Carrera (codigo unique, duracion_anos 3|4|5; plan_por_defecto FK→PlanEstudio, nullable, SET_NULL)
-└── PlanEstudio (FK carrera, related_name 'planes'; codigo blank OK, unique per carrera when non-empty;
+Carrera (codigo unique; plan_por_defecto FK→PlanEstudio, nullable, SET_NULL) — no duration of its own
+└── PlanEstudio (FK carrera, related_name 'planes'; duracion_anos 1–5; codigo blank OK, unique per carrera when non-empty;
                  dicta_ano_1..dicta_ano_5 booleans = years currently taught with this plan)
     └── Materia (FK plan; ano 1–5; cuatrimestre 1|2|3=Anual; docente FK→User, nullable)
         └── Horario (OneToOne materia; primer_dia_actividades)
@@ -149,6 +149,13 @@ ConsultaIngreso (dia_semana; hora_inicio/fin; aulas M2M→Aula) — consultation
   switch by themselves on January 1. While a transition row exists for the current year, `PlanEstudioForm` disables the
   `dicta_ano_N` checkboxes. In tests, call `aplicar_planes_de_transicion(anio=...)` directly, and use `cache.clear()`
   to exercise the middleware.
+- **Duration belongs to the plan** (`PlanEstudio.duracion_anos`). Migrations 0027–0028 copied each carrera's old duration into its
+  plans and dropped `Carrera.duracion_anos`. Two plans of the same carrera can last different numbers of years (Fotografía's
+  2-year plan next to the 3-year 15/15). `anos_dictados`, the public plan page, the transition table columns and the plan
+  form's year checkboxes all stop at the plan's own duration, and `PlanEstudioForm.clean()` unticks years beyond it.
+  Where a carrera-level number is needed (calendar tabs, Excel sheets), use `Carrera.duracion_maxima`, the longest plan.
+  Use `Carrera.duracion_texto` ("3 años" / "2 a 3 años") for display. `carrera_create` asks for the initial plan's duration
+  (`duracion_plan`), and `importar_materias` sets a newly created plan's duration to its last year.
 - Exactly one `Horario` per `Materia`, accessed as `materia.horario` (raises if missing —
   views use `getattr(materia, 'horario', None)` or `hasattr`).
 - `cuatrimestre == 3` (Anual) materias are shown in **both** semesters of the public calendar.

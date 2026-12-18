@@ -61,7 +61,8 @@ class CambiarPasswordView(PasswordChangeView):
 # ─── Vistas públicas ──────────────────────────────────────────────────────────
 
 def home(request):
-    carreras = Carrera.objects.annotate(n_materias=Count('planes__materias')).order_by('nombre')
+    carreras = (Carrera.objects.annotate(n_materias=Count('planes__materias'))
+                .prefetch_related('planes').order_by('nombre'))
     return render(request, 'horarios/home.html', {'carreras': carreras})
 
 
@@ -81,11 +82,9 @@ def plan_estudio(request, pk):
 
     materias = Materia.objects.filter(plan=plan_sel).order_by('ano', 'cuatrimestre', 'nombre')
 
-    # Construir estructura: {ano: {1: [...], 2: [...], 3: [...]}}
-    plan = {
-        ano: {1: [], 2: [], 3: []}
-        for ano in range(1, carrera.duracion_anos + 1)
-    }
+    # Construir estructura: {ano: {1: [...], 2: [...], 3: [...]}} con los años del plan elegido
+    anos_plan = range(1, (plan_sel.duracion_anos if plan_sel else 0) + 1)
+    plan = {ano: {1: [], 2: [], 3: []} for ano in anos_plan}
     for m in materias:
         if m.ano in plan:
             plan[m.ano][m.cuatrimestre].append(m)
@@ -100,7 +99,7 @@ def plan_estudio(request, pk):
             'total':     len(plan[ano][1]) + len(plan[ano][2]) + len(plan[ano][3]),
             'en_dictado': plan_sel.dicta(ano) if plan_sel else False,
         }
-        for ano in range(1, carrera.duracion_anos + 1)
+        for ano in anos_plan
     ]
 
     return render(request, 'horarios/plan_estudio.html', {
@@ -264,14 +263,15 @@ def carrera_detail(request, pk):
 
     # Pestañas: solo los años que dicta algún plan (si no dicta ninguno, todos)
     anos_dictados = sorted({a for p in planes for a in p.anos_dictados})
-    ano_range = anos_dictados or list(range(1, carrera.duracion_anos + 1))
+    duracion = max((p.duracion_anos for p in planes), default=1)
+    ano_range = anos_dictados or list(range(1, duracion + 1))
     ano_tabs = [
         {'ano': a, 'planes': [p.nombre_corto for p in planes if p.dicta(a)] if varios_planes else []}
         for a in ano_range
     ]
 
     ano = _entero(request.GET.get('ano'), ano_range[0])
-    ano = max(1, min(ano, carrera.duracion_anos))
+    ano = max(1, min(ano, duracion))
     cuatrimestre = max(1, min(_entero(request.GET.get('cuatrimestre'), 1), 2))
 
     # Una columna por cada plan que dicta este año. Incluir anuales (cuatrimestre=3).
@@ -766,7 +766,7 @@ def horario_eliminar(request, materia_pk):
 
 @admin_required
 def carrera_list_panel(request):
-    carreras = Carrera.objects.select_related('plan_por_defecto').annotate(
+    carreras = Carrera.objects.select_related('plan_por_defecto').prefetch_related('planes').annotate(
         n_planes=Count('planes', distinct=True),
         n_materias=Count('planes__materias', distinct=True),
         n_horarios=Count('planes__materias__horario', distinct=True),
@@ -780,7 +780,8 @@ def carrera_create(request):
     if form.is_valid():
         carrera = form.save()
         # Toda carrera arranca con un plan, que queda como plan por defecto
-        carrera.plan_por_defecto = PlanEstudio.objects.create(carrera=carrera, codigo='')
+        carrera.plan_por_defecto = PlanEstudio.objects.create(
+            carrera=carrera, codigo='', duracion_anos=form.cleaned_data['duracion_plan'])
         carrera.save(update_fields=['plan_por_defecto'])
         messages.success(request, 'Carrera creada correctamente.')
         return redirect('carrera_list_panel')
@@ -950,8 +951,9 @@ def plan_delete(request, pk):
 
 # ─── Planes de transición (solo admin) ──────────────────────────────────────
 
-def _filas_transicion(planes, datos, duracion):
-    """datos: [(clave, anio, {plan_id: {años}})] → filas listas para la tabla."""
+def _filas_transicion(planes, datos):
+    """datos: [(clave, anio, {plan_id: {años}})] → filas listas para la tabla. Cada plan ofrece
+    casillas hasta su propia duración."""
     actual = anio_actual()
     return [
         {
@@ -960,7 +962,7 @@ def _filas_transicion(planes, datos, duracion):
             'actual': anio == actual,
             'columnas': [
                 {'plan': p, 'anos': [{'n': n, 'marcado': n in celdas.get(p.pk, set())}
-                                     for n in range(1, duracion + 1)]}
+                                     for n in range(1, p.duracion_anos + 1)]}
                 for p in planes
             ],
         }
@@ -973,7 +975,6 @@ def transicion_editar(request, pk):
     carrera = get_object_or_404(Carrera, pk=pk)
     planes = list(carrera.planes.order_by('codigo', 'pk'))
     transicion = getattr(carrera, 'plan_transicion', None)
-    duracion = carrera.duracion_anos
     errores = []
 
     if request.method == 'POST':
@@ -982,7 +983,7 @@ def transicion_editar(request, pk):
             anio = _entero(request.POST.get(f'anio_{clave}'), None)
             celdas = {
                 p.pk: {int(v) for v in request.POST.getlist(f'dicta_{clave}_{p.pk}')
-                       if v.isdigit() and 1 <= int(v) <= duracion}
+                       if v.isdigit() and 1 <= int(v) <= p.duracion_anos}
                 for p in planes
             }
             datos.append((clave, anio, celdas))
@@ -1009,7 +1010,7 @@ def transicion_editar(request, pk):
             messages.success(request, 'Plan de transición guardado. Los años en dictado de este año '
                                       'se actualizaron según la tabla.')
             return redirect('transicion_editar', pk=carrera.pk)
-        filas = _filas_transicion(planes, sorted(datos, key=lambda d: d[1] or 0), duracion)
+        filas = _filas_transicion(planes, sorted(datos, key=lambda d: d[1] or 0))
     else:
         if transicion is not None:
             por_anio = {}
@@ -1019,7 +1020,7 @@ def transicion_editar(request, pk):
         else:
             # Propuesta inicial: el año en curso con lo que hoy se dicta en cada plan
             datos = [('0', anio_actual(), {p.pk: set(p.anos_dictados) for p in planes})]
-        filas = _filas_transicion(planes, datos, duracion)
+        filas = _filas_transicion(planes, datos)
 
     vigente = fila_vigente(transicion) if transicion is not None else {}
     return render(request, 'horarios/admin_panel/carrera/transicion.html', {
@@ -1030,7 +1031,8 @@ def transicion_editar(request, pk):
         'anio_actual': anio_actual(),
         'vigente': [(p, vigente[p.pk].anos) for p in planes if p.pk in vigente],
         'errores': errores,
-        'config_js': {'planes': [p.pk for p in planes], 'duracion': duracion, 'anioActual': anio_actual()},
+        'config_js': {'planes': [{'id': p.pk, 'duracion': p.duracion_anos} for p in planes],
+                      'anioActual': anio_actual()},
     })
 
 
@@ -1485,7 +1487,7 @@ def _workbook_horarios_carrera(carrera, bloques):
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
 
-    for ano in range(1, carrera.duracion_anos + 1):
+    for ano in range(1, max(carrera.duracion_maxima, 1) + 1):
         ws = wb.create_sheet(title=f'{ano}° Año')
         ws.append([titulo for titulo, _ in _HORARIOS_COLUMNAS])
         for col, (_, ancho) in enumerate(_HORARIOS_COLUMNAS, start=1):

@@ -18,13 +18,11 @@ def q_materias_en_dictado(prefijo=''):
 
 
 class Carrera(models.Model):
-    DURACION_CHOICES = [(3, '3 años'), (4, '4 años'), (5, '5 años')]
+    """La duración no es de la carrera sino de cada plan de estudios (PlanEstudio.duracion_anos):
+    dos planes de la misma carrera pueden durar distinto."""
 
     nombre = models.CharField(max_length=200, unique=True, verbose_name='Nombre')
     codigo = models.CharField(max_length=20, unique=True, verbose_name='Código')
-    duracion_anos = models.PositiveSmallIntegerField(
-        choices=DURACION_CHOICES, default=5, verbose_name='Duración'
-    )
     plan_por_defecto = models.ForeignKey(
         'PlanEstudio', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
         verbose_name='Plan por defecto',
@@ -48,6 +46,22 @@ class Carrera(models.Model):
         """El plan por defecto elegido por el admin; si no hay, el más antiguo."""
         return self.plan_por_defecto or self.planes.order_by('pk').first()
 
+    @property
+    def duracion_maxima(self):
+        """Años del plan más largo (para las pestañas del calendario y las hojas del Excel)."""
+        return max((p.duracion_anos for p in self.planes.all()), default=0)
+
+    @property
+    def duracion_texto(self):
+        """'3 años', o '2 a 3 años' si sus planes duran distinto."""
+        duraciones = sorted({p.duracion_anos for p in self.planes.all()})
+        if not duraciones:
+            return ''
+        if len(duraciones) == 1:
+            n = duraciones[0]
+            return f'{n} año' if n == 1 else f'{n} años'
+        return f'{duraciones[0]} a {duraciones[-1]} años'
+
 
 class PlanEstudio(models.Model):
     """Plan de estudios de una carrera. Una carrera puede tener varios planes;
@@ -59,6 +73,11 @@ class PlanEstudio(models.Model):
     codigo = models.CharField(
         max_length=30, blank=True, verbose_name='Código del plan',
         help_text='Puede quedar vacío por ahora. No se puede repetir dentro de la misma carrera.',
+    )
+    DURACION_CHOICES = [(1, '1 año')] + [(n, f'{n} años') for n in range(2, 6)]
+    duracion_anos = models.PositiveSmallIntegerField(
+        choices=DURACION_CHOICES, default=5, verbose_name='Duración',
+        help_text='Cantidad de años del plan.',
     )
     # Años que se están dictando actualmente con este plan. Dos planes de la misma
     # carrera pueden dictar el mismo año.
@@ -96,8 +115,8 @@ class PlanEstudio(models.Model):
 
     @property
     def anos_dictados(self):
-        """Años en dictado, limitados a la duración de la carrera."""
-        return [a for a in range(1, self.carrera.duracion_anos + 1) if self.dicta(a)]
+        """Años en dictado, limitados a la duración del plan."""
+        return [a for a in range(1, self.duracion_anos + 1) if self.dicta(a)]
 
 
 class Materia(models.Model):

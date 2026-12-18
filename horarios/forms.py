@@ -12,19 +12,23 @@ BS_SELECT = {'class': 'form-select'}
 class CarreraForm(forms.ModelForm):
     class Meta:
         model = Carrera
-        fields = ['nombre', 'codigo', 'duracion_anos', 'plan_por_defecto']
+        fields = ['nombre', 'codigo', 'plan_por_defecto']
         widgets = {
             'nombre': forms.TextInput(attrs=BS_INPUT),
             'codigo': forms.TextInput(attrs=BS_INPUT),
-            'duracion_anos': forms.Select(attrs=BS_SELECT),
             'plan_por_defecto': forms.Select(attrs=BS_SELECT),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if not self.instance.pk:
-            # Carrera nueva: todavía no tiene planes (se le crea uno al guardar)
+            # Carrera nueva: todavía no tiene planes; se le crea uno al guardar, con esta duración
             del self.fields['plan_por_defecto']
+            self.fields['duracion_plan'] = forms.TypedChoiceField(
+                label='Duración del plan inicial', choices=PlanEstudio.DURACION_CHOICES, coerce=int, initial=5,
+                widget=forms.Select(attrs=BS_SELECT),
+                help_text='La duración es de cada plan de estudios; después podés agregar otros planes.',
+            )
             return
         campo = self.fields['plan_por_defecto']
         campo.queryset = self.instance.planes.order_by('codigo', 'pk')
@@ -45,9 +49,10 @@ class PlanEstudioForm(forms.ModelForm):
 
     class Meta:
         model = PlanEstudio
-        fields = ['carrera', 'codigo'] + ANOS_DICTADO
+        fields = ['carrera', 'codigo', 'duracion_anos'] + ANOS_DICTADO
         widgets = {
             'carrera': forms.Select(attrs=BS_SELECT),
+            'duracion_anos': forms.Select(attrs=BS_SELECT),
             'codigo': forms.TextInput(attrs={**BS_INPUT, 'placeholder': 'p. ej. 13/08'}),
             **{campo: forms.CheckboxInput(attrs={'class': 'form-check-input'}) for campo in ANOS_DICTADO},
         }
@@ -66,6 +71,14 @@ class PlanEstudioForm(forms.ModelForm):
                 self.dicta_por_transicion = True
                 for campo in ANOS_DICTADO:
                     self.fields[campo].disabled = True
+
+    def clean(self):
+        cleaned = super().clean()
+        duracion = cleaned.get('duracion_anos') or (self.instance.duracion_anos if self.instance.pk else 5)
+        for n in range(duracion + 1, 6):  # años que el plan no tiene: no se pueden dictar
+            if not self.fields[f'dicta_ano_{n}'].disabled:
+                cleaned[f'dicta_ano_{n}'] = False
+        return cleaned
 
     def clean_codigo(self):
         codigo = (self.cleaned_data.get('codigo') or '').strip()

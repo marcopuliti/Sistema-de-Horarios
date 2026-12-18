@@ -55,7 +55,7 @@
             <tr>
               <th style="width: 9rem;">Año</th>
               {% for p in planes %}
-                <th>{{ p.nombre_corto }}<div class="small text-muted fw-normal">años que se dictan</div></th>
+                <th>{{ p.nombre_corto }}<div class="small text-muted fw-normal">años que se dictan · plan de {{ p.get_duracion_anos_display }}</div></th>
               {% endfor %}
               <th></th>
             </tr>
@@ -134,12 +134,12 @@
     return [...fila.querySelectorAll(`td[data-plan="${planId}"] input:checked`)].map(i => parseInt(i.value));
   }
 
-  // Sugerencia para el año siguiente a partir de la última fila
-  function sugerir(anos) {
+  // Sugerencia para el año siguiente a partir de la última fila (sin pasar la duración del plan)
+  function sugerir(anos, duracion) {
     if (!anos.length) return [];
     const min = Math.min(...anos), max = Math.max(...anos);
     if (anos.includes(1)) {                       // plan que entra: suma el año siguiente
-      return max < config.duracion ? [...anos, max + 1] : anos;
+      return max < duracion ? [...anos, max + 1] : anos;
     }
     return anos.filter(a => a !== min);           // plan que sale: deja de dictar el más bajo
   }
@@ -155,10 +155,11 @@
     let html = `<td><input type="hidden" name="fila" value="${clave}">
       <input type="number" name="anio_${clave}" value="${anio}" class="form-control form-control-sm"
              min="2000" max="2100" required aria-label="Año"></td>`;
-    config.planes.forEach(planId => {
-      const marcados = ultima ? sugerir(anosMarcados(ultima, planId)) : [];
+    config.planes.forEach(plan => {
+      const planId = plan.id;
+      const marcados = ultima ? sugerir(anosMarcados(ultima, planId), plan.duracion) : [];
       html += `<td data-plan="${planId}">`;
-      for (let n = 1; n <= config.duracion; n++) {
+      for (let n = 1; n <= plan.duracion; n++) {
         const id = `d_${clave}_${planId}_${n}`;
         html += `<div class="form-check form-check-inline me-2">
           <input class="form-check-input" type="checkbox" name="dicta_${clave}_${planId}" value="${n}" id="${id}"

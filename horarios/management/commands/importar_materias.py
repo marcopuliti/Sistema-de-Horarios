@@ -241,7 +241,8 @@ class Command(BaseCommand):
     def _plan_destino(self, carrera, codigo_plan):
         """Devuelve el plan donde cargar las materias, o None (con aviso) si es ambiguo."""
         if codigo_plan:
-            plan, _ = PlanEstudio.objects.get_or_create(carrera=carrera, codigo=codigo_plan)
+            plan, creado = PlanEstudio.objects.get_or_create(carrera=carrera, codigo=codigo_plan)
+            plan._creado = creado
         else:
             planes = list(carrera.planes.all()[:2])
             if len(planes) > 1:
@@ -249,6 +250,7 @@ class Command(BaseCommand):
                                   f'indicá cuál con --carrera {carrera.codigo} --plan CODIGO.')
                 return None
             plan = planes[0] if planes else PlanEstudio.objects.create(carrera=carrera, codigo='')
+            plan._creado = not planes
         if carrera.plan_por_defecto_id is None and carrera.planes.count() == 1:
             carrera.plan_por_defecto = plan  # el primer plan de la carrera queda por defecto
             carrera.save(update_fields=['plan_por_defecto'])
@@ -316,6 +318,10 @@ class Command(BaseCommand):
             if not parser.materias:
                 self.stdout.write(self.style.WARNING(f'  Sin materias encontradas'))
                 continue
+
+            if getattr(plan, '_creado', False):  # plan nuevo: dura hasta el último año de sus materias
+                plan.duracion_anos = max(m['ano'] for m in parser.materias)
+                plan.save(update_fields=['duracion_anos'])
 
             creadas = 0
             existentes = 0

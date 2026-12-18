@@ -34,7 +34,7 @@
     <h1 class="h2 mb-1">{{ carrera.nombre }}</h1>
     <div class="d-flex gap-2 flex-wrap">
       <span class="badge bg-secondary">{{ carrera.codigo }}</span>
-      <span class="badge bg-outline-primary border text-primary">{{ carrera.duracion_anos }} años</span>
+      {% if plan_sel %}<span class="badge bg-outline-primary border text-primary">{{ plan_sel.get_duracion_anos_display }}</span>{% endif %}
       {% if plan_sel %}<span class="badge bg-primary">{{ plan_sel.nombre_corto }}</span>{% endif %}
       <span class="badge bg-light text-dark border">{{ total_materias }} materias</span>
     </div>

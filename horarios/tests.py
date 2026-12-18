@@ -14,17 +14,19 @@ from django.urls import reverse
 from .models import Aula, Carrera, DirectorCarrera, Horario, HorarioBloque, Materia, PlanEstudio
 
 
-def _plan(carrera):
+def _plan(carrera, duracion=5):
     """Plan sin código de la carrera (lo crea si no existe)."""
-    return PlanEstudio.objects.get_or_create(carrera=carrera, codigo='')[0]
+    return PlanEstudio.objects.get_or_create(carrera=carrera, codigo='', defaults={'duracion_anos': duracion})[0]
 
 
 class ExportHorariosCarreraTests(TestCase):
     def setUp(self):
-        self.carrera = Carrera.objects.create(nombre='Carrera de Prueba', codigo='TEST1', duracion_anos=3)
-        self.otra = Carrera.objects.create(nombre='Otra Carrera', codigo='TEST2', duracion_anos=4)
+        self.carrera = Carrera.objects.create(nombre='Carrera de Prueba', codigo='TEST1')
+        self.otra = Carrera.objects.create(nombre='Otra Carrera', codigo='TEST2')
         aula = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='10')
 
+        _plan(self.carrera, duracion=3)
+        _plan(self.otra, duracion=4)
         m1 = Materia.objects.create(plan=_plan(self.carrera), nombre='Álgebra', codigo='A1', ano=1, cuatrimestre=1)
         h1 = Horario.objects.create(materia=m1, primer_dia_actividades=datetime.date(2026, 3, 9))
         HorarioBloque.objects.create(horario=h1, dia_semana='miercoles',
@@ -129,8 +131,8 @@ class CambioPasswordObligatorioTests(TestCase):
 class DirectorCarreraTests(TestCase):
     def setUp(self):
         from .models import DirectorCarrera
-        self.propia = Carrera.objects.create(nombre='Carrera Propia', codigo='DIR01', duracion_anos=5)
-        self.ajena = Carrera.objects.create(nombre='Carrera Ajena', codigo='DIR02', duracion_anos=5)
+        self.propia = Carrera.objects.create(nombre='Carrera Propia', codigo='DIR01')
+        self.ajena = Carrera.objects.create(nombre='Carrera Ajena', codigo='DIR02')
         self.mat_propia = Materia.objects.create(plan=_plan(self.propia), nombre='Análisis I', ano=1, cuatrimestre=1)
         self.mat_ajena = Materia.objects.create(plan=_plan(self.ajena), nombre='Geología I', ano=1, cuatrimestre=1)
 
@@ -249,7 +251,7 @@ class DjangoAdminTests(TestCase):
     def setUp(self):
         from .models import DirectorCarrera
         self.su = User.objects.create_superuser('root', 'root@example.com', 'x')
-        self.carrera = Carrera.objects.create(nombre='Carrera Admin', codigo='ADM01', duracion_anos=4)
+        self.carrera = Carrera.objects.create(nombre='Carrera Admin', codigo='ADM01')
         self.docente = User.objects.create_user('doc.admin', first_name='Laura', last_name='Gómez', password='x')
         self.docente.groups.add(Group.objects.get(name='director'))
         DirectorCarrera.objects.create(usuario=self.docente, carrera=self.carrera)
@@ -292,8 +294,8 @@ class ImportarDirectoresTests(TestCase):
     def setUp(self):
         from .models import DirectorCarrera
         self.DirectorCarrera = DirectorCarrera
-        self.comp = Carrera.objects.create(nombre='Ingeniería en Pruebas', codigo='PRB01', duracion_anos=5)
-        self.web = Carrera.objects.create(nombre='Tecnicatura en Pruebas', codigo='PRB02', duracion_anos=3)
+        self.comp = Carrera.objects.create(nombre='Ingeniería en Pruebas', codigo='PRB01')
+        self.web = Carrera.objects.create(nombre='Tecnicatura en Pruebas', codigo='PRB02')
         self.tmp = tempfile.mkdtemp()
 
     def _csv(self, texto):
@@ -367,8 +369,8 @@ class ImportarDirectoresTests(TestCase):
 class PlanEstudioTests(TestCase):
     def setUp(self):
         from .models import DirectorCarrera
-        self.carrera = Carrera.objects.create(nombre='Carrera Con Planes', codigo='PLN01', duracion_anos=5)
-        self.otra = Carrera.objects.create(nombre='Otra Con Planes', codigo='PLN02', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Carrera Con Planes', codigo='PLN01')
+        self.otra = Carrera.objects.create(nombre='Otra Con Planes', codigo='PLN02')
         self.plan_viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='')
         self.plan_nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='')
         self.plan_otra = PlanEstudio.objects.create(carrera=self.otra, codigo='')
@@ -411,7 +413,7 @@ class PlanEstudioTests(TestCase):
         admin = User.objects.create_user('admin.planes', password='x')
         admin.groups.add(Group.objects.get(name='admin'))
         self.client.force_login(admin)
-        self.client.post(reverse('carrera_create'), {'nombre': 'Carrera Nueva', 'codigo': 'NUE01', 'duracion_anos': 4})
+        self.client.post(reverse('carrera_create'), {'nombre': 'Carrera Nueva', 'codigo': 'NUE01', 'duracion_plan': 4})
         nueva = Carrera.objects.get(codigo='NUE01')
         self.assertEqual(nueva.planes.count(), 1)
 
@@ -437,7 +439,7 @@ PAGINA_PLAN = """
 
 class ImportarMateriasPlanTests(TestCase):
     def setUp(self):
-        self.carrera = Carrera.objects.create(nombre='Ingeniería Electrónica Test', codigo='ELT01', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Ingeniería Electrónica Test', codigo='ELT01')
         self.plan_actual = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
         Materia.objects.create(plan=self.plan_actual, nombre='Algebra I', codigo='03MA00010', ano=1, cuatrimestre=1)
 
@@ -481,7 +483,7 @@ class AnosEnDictadoTests(TestCase):
 
     def setUp(self):
         from .models import DirectorCarrera
-        self.carrera = Carrera.objects.create(nombre='Electrónica Dictado', codigo='DIC01', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Electrónica Dictado', codigo='DIC01')
         self.plan_a = PlanEstudio.objects.create(carrera=self.carrera, codigo='A',
                                                  dicta_ano_3=False, dicta_ano_4=False, dicta_ano_5=False)
         self.plan_b = PlanEstudio.objects.create(carrera=self.carrera, codigo='B', dicta_ano_1=False)
@@ -586,7 +588,7 @@ class AnosEnDictadoTests(TestCase):
 
 class PlanPorDefectoTests(TestCase):
     def setUp(self):
-        self.carrera = Carrera.objects.create(nombre='Electrónica Default', codigo='DEF01', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Electrónica Default', codigo='DEF01')
         self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
         self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='13/08',
                                                 dicta_ano_4=False, dicta_ano_5=False)
@@ -594,7 +596,7 @@ class PlanPorDefectoTests(TestCase):
         self.carrera.save()
         Materia.objects.create(plan=self.viejo, nombre='Materia Plan Viejo', ano=1, cuatrimestre=1)
         Materia.objects.create(plan=self.nuevo, nombre='Materia Plan Nuevo', ano=1, cuatrimestre=1)
-        self.otra = Carrera.objects.create(nombre='Otra Default', codigo='DEF02', duracion_anos=3)
+        self.otra = Carrera.objects.create(nombre='Otra Default', codigo='DEF02')
         self.plan_otra = PlanEstudio.objects.create(carrera=self.otra, codigo='X')
         Materia.objects.create(plan=self.plan_otra, nombre='Materia De Otra Carrera', ano=1, cuatrimestre=1)
         self.url = reverse('plan_estudio', args=[self.carrera.pk])
@@ -685,17 +687,17 @@ class PlanPorDefectoTests(TestCase):
         admin = User.objects.create_user('admin.default', password='x')
         admin.groups.add(Group.objects.get(name='admin'))
         self.client.force_login(admin)
-        self.client.post(reverse('carrera_create'), {'nombre': 'Carrera Nueva Def', 'codigo': 'DEF03', 'duracion_anos': 3})
+        self.client.post(reverse('carrera_create'), {'nombre': 'Carrera Nueva Def', 'codigo': 'DEF03', 'duracion_plan': 3})
         nueva = Carrera.objects.get(codigo='DEF03')
         self.assertEqual(nueva.plan_por_defecto, nueva.planes.get())
 
 
 class PanelPlanesTests(TestCase):
     def setUp(self):
-        self.carrera = Carrera.objects.create(nombre='Carrera Panel Planes', codigo='PPL01', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Carrera Panel Planes', codigo='PPL01')
         self.p1 = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
         self.p2 = PlanEstudio.objects.create(carrera=self.carrera, codigo='13/08', dicta_ano_1=False)
-        self.otra = Carrera.objects.create(nombre='Otra Panel Planes', codigo='PPL02', duracion_anos=3)
+        self.otra = Carrera.objects.create(nombre='Otra Panel Planes', codigo='PPL02')
         self.p_otra = PlanEstudio.objects.create(carrera=self.otra, codigo='1/20')
         self.m1 = Materia.objects.create(plan=self.p1, nombre='Algebra I', codigo='A1', ano=1, cuatrimestre=1)
         self.m2 = Materia.objects.create(plan=self.p2, nombre='Algebra I', codigo='A1', ano=1, cuatrimestre=1)
@@ -704,7 +706,7 @@ class PanelPlanesTests(TestCase):
         self.client.force_login(self.admin)
 
     def _datos_plan(self, **extra):
-        datos = {'carrera': self.carrera.pk, 'codigo': '20/25',
+        datos = {'carrera': self.carrera.pk, 'codigo': '20/25', 'duracion_anos': 5,
                  'dicta_ano_1': 'on', 'dicta_ano_2': 'on'}
         datos.update(extra)
         return datos
@@ -828,7 +830,7 @@ class AulasPropuestasTests(TestCase):
 
     def setUp(self):
         from .models import DirectorCarrera
-        self.carrera = Carrera.objects.create(nombre='Carrera Aulas', codigo='AUL01', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Carrera Aulas', codigo='AUL01')
         self.materia = Materia.objects.create(plan=_plan(self.carrera), nombre='Física I', ano=1, cuatrimestre=1)
         self.aula51 = Aula.objects.create(ubicacion='Bloque II', planta='Planta baja', nombre='Aula 51')
         self.director = User.objects.create_user('dir.aulas', first_name='Ana', last_name='Paz', password='x')
@@ -962,7 +964,7 @@ class PlanTransicionTests(TestCase):
 
     def setUp(self):
         from .models import PlanTransicion, TransicionDictado
-        self.carrera = Carrera.objects.create(nombre='Electrónica Transición', codigo='TRA01', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Electrónica Transición', codigo='TRA01')
         self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='13/08')
         self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
         self.transicion = PlanTransicion.objects.create(carrera=self.carrera)
@@ -1073,8 +1075,8 @@ class PlanTransicionTests(TestCase):
         self.assertEqual(self._anos(), ([2, 3, 4, 5], [1]))
 
     def test_sin_transicion_propone_lo_actual_y_permisos(self):
-        otra = Carrera.objects.create(nombre='Sin Transición', codigo='TRA02', duracion_anos=3)
-        PlanEstudio.objects.create(carrera=otra, codigo='1/20', dicta_ano_3=False)
+        otra = Carrera.objects.create(nombre='Sin Transición', codigo='TRA02')
+        PlanEstudio.objects.create(carrera=otra, codigo='1/20', duracion_anos=3, dicta_ano_3=False)
         self.client.force_login(self.admin)
         resp = self.client.get(reverse('transicion_editar', args=[otra.pk]))
         self.assertContains(resp, 'todavía no hay plan de transición')
@@ -1096,8 +1098,8 @@ class IngresoTests(TestCase):
     def setUp(self):
         from .models import BloqueIngreso
         self.BloqueIngreso = BloqueIngreso
-        self.elec = Carrera.objects.create(nombre='Ingeniería Electrónica Ing', codigo='ING01', duracion_anos=5)
-        self.comp = Carrera.objects.create(nombre='Ingeniería en Computación Ing', codigo='ING02', duracion_anos=5)
+        self.elec = Carrera.objects.create(nombre='Ingeniería Electrónica Ing', codigo='ING01')
+        self.comp = Carrera.objects.create(nombre='Ingeniería en Computación Ing', codigo='ING02')
         self.aula = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
         self.admin = User.objects.create_user('admin.ing', password='x')
         self.admin.groups.add(Group.objects.get(name='admin'))
@@ -1224,8 +1226,8 @@ class ConsultasIngresoTests(TestCase):
     def setUp(self):
         from .models import ConsultaIngreso
         self.ConsultaIngreso = ConsultaIngreso
-        self.c1 = Carrera.objects.create(nombre='Carrera Consultas Uno', codigo='CON01', duracion_anos=5)
-        self.c2 = Carrera.objects.create(nombre='Carrera Consultas Dos', codigo='CON02', duracion_anos=3)
+        self.c1 = Carrera.objects.create(nombre='Carrera Consultas Uno', codigo='CON01')
+        self.c2 = Carrera.objects.create(nombre='Carrera Consultas Dos', codigo='CON02')
         self.a1 = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
         self.a2 = Aula.objects.create(ubicacion='Bloque II', planta='Planta baja', nombre='Aula 51')
         self.coord = User.objects.create_user('coord.con', password='x')
@@ -1309,7 +1311,7 @@ class ConsultasIngresoTests(TestCase):
 
 class CalendarioAulaVisibleTests(TestCase):
     def test_el_aula_se_ve_en_su_propia_linea(self):
-        carrera = Carrera.objects.create(nombre='Carrera Calendario', codigo='CAL01', duracion_anos=5)
+        carrera = Carrera.objects.create(nombre='Carrera Calendario', codigo='CAL01')
         aula = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
         corta = Aula.objects.create(ubicacion='Bloque IV', planta='', nombre='Aula 7')
         for nombre, aula_b, inicio, fin in (('Larga', aula, datetime.time(8), datetime.time(10)),
@@ -1328,8 +1330,8 @@ class CalendarioAulaVisibleTests(TestCase):
 class PantallasTelevisorTests(TestCase):
     def setUp(self):
         from .models import BloqueIngreso
-        self.c1 = Carrera.objects.create(nombre='Tecnicatura Universitaria en Pantallas', codigo='TV01', duracion_anos=3)
-        self.c2 = Carrera.objects.create(nombre='Licenciatura en Ciencias de Pantallas', codigo='TV02', duracion_anos=5)
+        self.c1 = Carrera.objects.create(nombre='Tecnicatura Universitaria en Pantallas', codigo='TV01')
+        self.c2 = Carrera.objects.create(nombre='Licenciatura en Ciencias de Pantallas', codigo='TV02')
         aula = Aula.objects.create(ubicacion='Bloque IV', planta='Planta baja', nombre='Aula 30')
         for dia in ('lunes', 'miercoles'):
             BloqueIngreso.objects.create(carrera=self.c1, tipo='matematica', dia_semana=dia,
@@ -1390,7 +1392,7 @@ class PantallasTelevisorTests(TestCase):
 
 class PantallasPrimerAnioTests(TestCase):
     def setUp(self):
-        self.carrera = Carrera.objects.create(nombre='Licenciatura en Ciencias de Pantallas', codigo='PA01', duracion_anos=5)
+        self.carrera = Carrera.objects.create(nombre='Licenciatura en Ciencias de Pantallas', codigo='PA01')
         self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='1/10', dicta_ano_1=False)
         self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='2/25')
         aula = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
@@ -1451,3 +1453,70 @@ class PantallasPrimerAnioTests(TestCase):
         # Un contenido desconocido vuelve al del ingreso
         resp = self.client.get(reverse('ingreso_pantallas'), {'contenido': 'otro'})
         self.assertEqual(resp.context['contenido'], 'ingreso')
+
+
+class DuracionPorPlanTests(TestCase):
+    """Fotografía: plan viejo de 3 años y plan nuevo de 2."""
+
+    def setUp(self):
+        self.carrera = Carrera.objects.create(nombre='Tecnicatura Universitaria en Fotografía Test', codigo='FOT01')
+        self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='15/15', duracion_anos=3)
+        self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='', duracion_anos=2,
+                                                dicta_ano_1=False, dicta_ano_2=False)
+        self.carrera.plan_por_defecto = self.viejo
+        self.carrera.save()
+        Materia.objects.create(plan=self.nuevo, nombre='Historia', ano=1, cuatrimestre=3)
+        self.admin = User.objects.create_user('admin.dur', password='x')
+        self.admin.groups.add(Group.objects.get(name='admin'))
+
+    def test_duracion_de_la_carrera_sale_de_sus_planes(self):
+        self.assertEqual(self.carrera.duracion_maxima, 3)
+        self.assertEqual(self.carrera.duracion_texto, '2 a 3 años')
+        self.assertEqual(self.viejo.anos_dictados, [1, 2, 3])
+        PlanEstudio.objects.filter(pk=self.nuevo.pk).update(dicta_ano_3=True)  # año que el plan no tiene
+        self.nuevo.refresh_from_db()
+        self.assertEqual(self.nuevo.anos_dictados, [])
+        self.assertContains(self.client.get(reverse('home')), '2 a 3 años')
+
+    def test_pagina_del_plan_muestra_solo_sus_anios(self):
+        url = reverse('plan_estudio', args=[self.carrera.pk])
+        resp = self.client.get(url, {'plan': self.nuevo.pk})
+        self.assertEqual([a['numero'] for a in resp.context['anos']], [1, 2])
+        self.assertContains(resp, '2 años')
+        resp = self.client.get(url, {'plan': self.viejo.pk})
+        self.assertEqual([a['numero'] for a in resp.context['anos']], [1, 2, 3])
+
+    def test_plan_de_transicion_sin_tercer_anio_en_el_plan_nuevo(self):
+        self.client.force_login(self.admin)
+        url = reverse('transicion_editar', args=[self.carrera.pk])
+        resp = self.client.get(url)
+        columnas = {c['plan'].pk: [a['n'] for a in c['anos']] for c in resp.context['filas'][0]['columnas']}
+        self.assertEqual(columnas, {self.viejo.pk: [1, 2, 3], self.nuevo.pk: [1, 2]})
+        self.assertNotContains(resp, f'name="dicta_0_{self.nuevo.pk}" value="3"')
+        self.assertEqual(resp.context['config_js']['planes'],
+                         [{'id': self.nuevo.pk, 'duracion': 2}, {'id': self.viejo.pk, 'duracion': 3}])
+
+        # Un 3° año enviado para el plan nuevo se ignora
+        self.client.post(url, {'fila': ['a'], 'anio_a': '2027',
+                               f'dicta_a_{self.viejo.pk}': ['2', '3'], f'dicta_a_{self.nuevo.pk}': ['1', '3']})
+        from .models import TransicionDictado
+        celda = TransicionDictado.objects.get(plan=self.nuevo, anio=2027)
+        self.assertEqual(celda.anos, [1])
+
+    def test_formularios(self):
+        self.client.force_login(self.admin)
+        # El formulario del plan: duración editable y los años de más se desmarcan
+        resp = self.client.post(reverse('plan_edit', args=[self.nuevo.pk]), {
+            'codigo': '3/26', 'duracion_anos': 2, 'dicta_ano_1': 'on', 'dicta_ano_3': 'on', 'dicta_ano_5': 'on'})
+        self.assertEqual(resp.status_code, 302)
+        self.nuevo.refresh_from_db()
+        self.assertEqual((self.nuevo.codigo, self.nuevo.duracion_anos), ('3/26', 2))
+        self.assertEqual([n for n in range(1, 6) if self.nuevo.dicta(n)], [1])
+
+        # Alta de carrera: el plan inicial toma la duración elegida
+        resp = self.client.get(reverse('carrera_create'))
+        self.assertIn('duracion_plan', resp.context['form'].fields)
+        self.client.post(reverse('carrera_create'), {'nombre': 'Carrera de Dos Años', 'codigo': 'DOS01', 'duracion_plan': 2})
+        self.assertEqual(Carrera.objects.get(codigo='DOS01').planes.get().duracion_anos, 2)
+        self.assertNotIn('duracion_plan', self.client.get(
+            reverse('carrera_edit', args=[self.carrera.pk])).context['form'].fields)

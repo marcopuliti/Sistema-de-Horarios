@@ -52,11 +52,11 @@ class Command(BaseCommand):
         for codigo, nombre, duracion in CARRERAS:
             obj, created = Carrera.objects.update_or_create(
                 codigo=codigo,
-                defaults={'nombre': nombre, 'duracion_anos': duracion},
+                defaults={'nombre': nombre},
             )
             if created:
                 # Toda carrera arranca con un plan, que queda como plan por defecto
-                obj.plan_por_defecto = PlanEstudio.objects.create(carrera=obj, codigo='')
+                obj.plan_por_defecto = PlanEstudio.objects.create(carrera=obj, codigo='', duracion_anos=duracion)
                 obj.save(update_fields=['plan_por_defecto'])
                 creadas += 1
             else:

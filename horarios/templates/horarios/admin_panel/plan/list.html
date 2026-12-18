@@ -32,6 +32,7 @@
         <tr>
           <th>Carrera</th>
           <th>Plan</th>
+          <th>Duración</th>
           <th class="text-center">1°</th><th class="text-center">2°</th><th class="text-center">3°</th>
           <th class="text-center">4°</th><th class="text-center">5°</th>
           <th>Materias</th>
@@ -47,11 +48,12 @@
               {{ p.nombre_corto }}
               {% if p.es_por_defecto %}<span class="badge bg-primary fw-normal">por defecto</span>{% endif %}
             </td>
-            <td class="text-center">{% if p.carrera.duracion_anos >= 1 %}{% if p.dicta_ano_1 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
-            <td class="text-center">{% if p.carrera.duracion_anos >= 2 %}{% if p.dicta_ano_2 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
-            <td class="text-center">{% if p.carrera.duracion_anos >= 3 %}{% if p.dicta_ano_3 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
-            <td class="text-center">{% if p.carrera.duracion_anos >= 4 %}{% if p.dicta_ano_4 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
-            <td class="text-center">{% if p.carrera.duracion_anos >= 5 %}{% if p.dicta_ano_5 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
+            <td class="small text-nowrap">{{ p.get_duracion_anos_display }}</td>
+            <td class="text-center">{% if p.duracion_anos >= 1 %}{% if p.dicta_ano_1 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
+            <td class="text-center">{% if p.duracion_anos >= 2 %}{% if p.dicta_ano_2 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
+            <td class="text-center">{% if p.duracion_anos >= 3 %}{% if p.dicta_ano_3 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
+            <td class="text-center">{% if p.duracion_anos >= 4 %}{% if p.dicta_ano_4 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
+            <td class="text-center">{% if p.duracion_anos >= 5 %}{% if p.dicta_ano_5 %}<i class="bi bi-check-circle-fill text-success" title="Se dicta"></i>{% else %}<span class="text-muted">—</span>{% endif %}{% endif %}</td>
             <td><a href="{% url 'materia_list_panel' %}?carrera={{ p.carrera_id }}&plan={{ p.pk }}">{{ p.n_materias }}</a></td>
             <td>{{ p.n_horarios }}</td>
             <td class="text-end text-nowrap">
@@ -65,7 +67,7 @@
   </div>
   <p class="small text-muted mt-2">
     <i class="bi bi-check-circle-fill text-success"></i> = año que se está dictando actualmente con ese plan.
-    Las celdas vacías corresponden a años que la carrera no tiene.
+    Las celdas vacías corresponden a años que el plan no tiene.
   </p>
 {% else %}
   <div class="alert alert-info">No hay planes para mostrar.</div>

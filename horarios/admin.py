@@ -38,7 +38,7 @@ class DirectorPorCarreraInline(admin.TabularInline):
 class PlanPorCarreraInline(admin.TabularInline):
     model = PlanEstudio
     extra = 0
-    fields = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5',
+    fields = ('codigo', 'duracion_anos', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5',
               'cantidad_materias')
     readonly_fields = ('cantidad_materias',)
     verbose_name_plural = 'Planes de estudios'
@@ -123,10 +123,9 @@ class CarreraAdminForm(forms.ModelForm):
 @admin.register(Carrera)
 class CarreraAdmin(admin.ModelAdmin):
     form = CarreraAdminForm
-    list_display = ('nombre', 'codigo', 'plan_por_defecto', 'duracion_anos', 'plan_count', 'materia_count',
+    list_display = ('nombre', 'codigo', 'plan_por_defecto', 'plan_count', 'materia_count',
                     'horario_count', 'get_directores')
     list_editable = ('plan_por_defecto',)  # se asigna desde la lista con un selector por carrera
-    list_filter = ('duracion_anos',)
     search_fields = ('nombre', 'codigo')
     ordering = ('nombre',)
     inlines = [PlanPorCarreraInline, DirectorPorCarreraInline]
@@ -173,11 +172,11 @@ class CarreraAdmin(admin.ModelAdmin):
 
 @admin.register(PlanEstudio)
 class PlanEstudioAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'carrera', 'codigo', 'es_por_defecto',
+    list_display = ('__str__', 'carrera', 'codigo', 'duracion_anos', 'es_por_defecto',
                     'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5', 'materia_count')
     # Código y años en dictado se editan directo desde la lista.
     # El plan por defecto se elige en Carreras.
-    list_editable = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
+    list_editable = ('codigo', 'duracion_anos', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
     list_filter = ('carrera', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
     list_select_related = ('carrera',)
     search_fields = ('codigo', 'carrera__nombre', 'carrera__codigo')

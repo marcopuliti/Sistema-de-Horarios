@@ -17,7 +17,7 @@
     <form method="post">
       {% csrf_token %}
       {% for field in form %}
-        {% if field.name in "carrera codigo" %}
+        {% if field.name in "carrera codigo duracion_anos" %}
           <div class="mb-3">
             <label for="{{ field.id_for_label }}" class="form-label fw-semibold">
               {{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}
@@ -35,7 +35,7 @@
         <div class="d-flex gap-3 flex-wrap">
           {% for field in form %}
             {% if field.name|slice:":10" == "dicta_ano_" %}
-              <div class="form-check">
+              <div class="form-check casilla-ano" data-ano="{{ field.name|slice:'10:' }}">
                 {{ field }}
                 <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.name|slice:"10:" }}° año</label>
               </div>
@@ -50,7 +50,7 @@
           </div>
         {% else %}
           <div class="form-text">
-            Dos planes de la misma carrera pueden dictar el mismo año. Los años que la carrera no tiene se ignoran.
+            Dos planes de la misma carrera pueden dictar el mismo año. Solo se muestran los años que tiene el plan según su duración.
           </div>
         {% endif %}
       </div>
@@ -70,4 +70,24 @@
     </form>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  // Solo se muestran los años que tiene el plan según su duración
+  const duracion = document.getElementById('id_duracion_anos');
+  if (!duracion) return;
+  function actualizar() {
+    const n = parseInt(duracion.value || '5');
+    document.querySelectorAll('.casilla-ano').forEach(div => {
+      const visible = parseInt(div.dataset.ano) <= n;
+      div.classList.toggle('d-none', !visible);
+      if (!visible) div.querySelector('input').checked = false;
+    });
+  }
+  duracion.addEventListener('change', actualizar);
+  actualizar();
+})();
+</script>
 {% endblock %}
