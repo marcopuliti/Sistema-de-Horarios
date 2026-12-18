@@ -20,12 +20,44 @@ class Carrera(models.Model):
         return f"{self.codigo} – {self.nombre}"
 
 
+class PlanEstudio(models.Model):
+    """Plan de estudios de una carrera. Una carrera puede tener varios planes;
+    las materias pertenecen a un plan."""
+
+    carrera = models.ForeignKey(
+        Carrera, on_delete=models.CASCADE, related_name='planes', verbose_name='Carrera'
+    )
+    codigo = models.CharField(
+        max_length=30, blank=True, verbose_name='Código del plan',
+        help_text='Puede quedar vacío por ahora. No se puede repetir dentro de la misma carrera.',
+    )
+
+    class Meta:
+        ordering = ['carrera__nombre', 'codigo', 'pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['carrera', 'codigo'],
+                condition=~models.Q(codigo=''),
+                name='plan_codigo_unico_por_carrera',
+            ),
+        ]
+        verbose_name = 'Plan de estudios'
+        verbose_name_plural = 'Planes de estudios'
+
+    def __str__(self):
+        return f"{self.carrera.codigo} – {self.nombre_corto}"
+
+    @property
+    def nombre_corto(self):
+        return f"Plan {self.codigo}" if self.codigo else f"Plan sin código (#{self.pk})"
+
+
 class Materia(models.Model):
     ANO_CHOICES = [(i, f'{i}° Año') for i in range(1, 6)]
     CUATRIMESTRE_CHOICES = [(1, '1° Cuatrimestre'), (2, '2° Cuatrimestre'), (3, 'Anual')]
 
-    carrera = models.ForeignKey(
-        Carrera, on_delete=models.CASCADE, related_name='materias', verbose_name='Carrera'
+    plan = models.ForeignKey(
+        PlanEstudio, on_delete=models.CASCADE, related_name='materias', verbose_name='Plan de estudios'
     )
     nombre = models.CharField(max_length=200, verbose_name='Nombre')
     codigo = models.CharField(max_length=30, blank=True, verbose_name='Código')
@@ -48,6 +80,16 @@ class Materia(models.Model):
 
     def __str__(self):
         return f"{self.nombre} ({self.carrera.codigo} – {self.ano}° año, {self.cuatrimestre}° cuat.)"
+
+    # La carrera se deriva del plan. Para consultas usar plan__carrera;
+    # para no hacer una consulta por materia, select_related('plan__carrera').
+    @property
+    def carrera(self):
+        return self.plan.carrera
+
+    @property
+    def carrera_id(self):
+        return self.plan.carrera_id
 
 
 class Aula(models.Model):
@@ -155,6 +197,30 @@ class PerfilEditor(models.Model):
 
     def __str__(self):
         return f"Perfil de {self.usuario.username}"
+
+
+class DirectorCarrera(models.Model):
+    """Un director de carrera puede editar los horarios de todas las materias de su carrera."""
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='direcciones',
+        verbose_name='Usuario',
+    )
+    carrera = models.ForeignKey(
+        Carrera,
+        on_delete=models.CASCADE,
+        related_name='directores',
+        verbose_name='Carrera',
+    )
+
+    class Meta:
+        unique_together = [('usuario', 'carrera')]
+        verbose_name = 'Director de carrera'
+        verbose_name_plural = 'Directores de carrera'
+
+    def __str__(self):
+        return f"{self.usuario.username} → {self.carrera.nombre}"
 
 
 class MateriaAsignacion(models.Model):

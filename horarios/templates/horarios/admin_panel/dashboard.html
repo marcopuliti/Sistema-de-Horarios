@@ -185,6 +185,56 @@
     </div>
   </div>
 
+{% elif is_director_user %}
+  <!-- Director: todas las materias de sus carreras -->
+  <div class="alert alert-info mb-4">
+    <i class="bi bi-info-circle"></i>
+    Como director/a podés cargar y modificar los horarios de todas las materias
+    de {{ carreras_dirigidas|length|pluralize:"tu carrera,tus carreras" }}.
+  </div>
+
+  <div class="row g-4">
+    {% for c in carreras_dirigidas %}
+      <div class="col-md-6">
+        <div class="card shadow-sm h-100">
+          <div class="card-header fw-semibold bg-light">
+            <span class="badge bg-secondary">{{ c.codigo }}</span> {{ c.nombre }}
+          </div>
+          <div class="card-body">
+            <div class="row text-center">
+              <div class="col">
+                <div class="fs-3 fw-bold">{{ c.n_materias }}</div>
+                <div class="small text-muted">Materias</div>
+              </div>
+              <div class="col">
+                <div class="fs-3 fw-bold text-success">{{ c.n_con_horario }}</div>
+                <div class="small text-muted">Con horario</div>
+              </div>
+              <div class="col">
+                <div class="fs-3 fw-bold {% if c.n_sin_horario %}text-warning{% else %}text-muted{% endif %}">{{ c.n_sin_horario }}</div>
+                <div class="small text-muted">Sin horario</div>
+              </div>
+            </div>
+          </div>
+          <div class="card-footer bg-transparent d-flex gap-2">
+            <a href="{% url 'horario_materia_list' %}?carrera={{ c.pk }}" class="btn btn-primary btn-sm flex-fill">
+              <i class="bi bi-clock"></i> Gestionar horarios
+            </a>
+            <a href="{% url 'carrera_detail' c.pk %}" class="btn btn-outline-secondary btn-sm">
+              <i class="bi bi-calendar-week"></i> Ver calendario
+            </a>
+          </div>
+        </div>
+      </div>
+    {% empty %}
+      <div class="col-12">
+        <div class="alert alert-warning">
+          Todavía no tenés ninguna carrera asignada como director/a. Contactá al administrador.
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
 {% else %}
   <!-- Editor: solo sus materias asignadas -->
   <div class="alert alert-info mb-4">

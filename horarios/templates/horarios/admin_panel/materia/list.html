@@ -40,6 +40,7 @@
           <th>Código</th>
           <th>Docente</th>
           <th>Carrera</th>
+          <th>Plan</th>
           <th>Año</th>
           <th>Cuatrimestre</th>
           <th></th>
@@ -52,6 +53,7 @@
             <td class="text-muted small">{{ m.codigo|default:"—" }}</td>
             <td>{{ m.docente.get_full_name|default:m.docente|default:"—" }}</td>
             <td>{{ m.carrera.nombre }}</td>
+            <td class="small text-muted">{{ m.plan.nombre_corto }}</td>
             <td>{{ m.ano }}°</td>
             <td>{{ m.cuatrimestre }}°</td>
             <td class="text-end">

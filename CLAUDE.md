@@ -41,10 +41,18 @@ python manage.py actualizar_carreras              # upsert careers by código, d
 python manage.py importar_materias                # scrape planesestudio.unsl.edu.ar for all careers
 python manage.py importar_materias --carrera 03062
 python manage.py importar_materias --limpiar      # DELETE existing materias first (cascades to horarios!)
+python manage.py importar_materias --carrera 03062 --plan 28/12   # needed once a carrera has 2+ plans
 python manage.py plantilla_docentes plantilla_docentes.xlsx  # template listing every materia (read-only)
 python manage.py importar_docentes docentes.xlsx --dry-run   # preview; always run this first
 python manage.py importar_docentes docentes.xlsx [--hoja H] [--creado-por USER]
+python manage.py importar_directores directores.xlsx [--dry-run] [--creado-por USER]  # .xlsx or .csv
 ```
+
+`importar_directores` reads Carrera (code or full name) / Nombre / Apellido (optional) / Email.
+It creates accounts with username = email = initial password, adds them to the `director` group
+and creates `DirectorCarrera` rows. Academic titles (Dr., Mg., Ing.) are stripped from the names.
+Existing accounts get the role added and keep their password. The career directors were loaded
+into production on 2026-12-17 from a local, gitignored `directores.xlsx` that maps each director to a career code.
 
 `importar_docentes` reads an Excel with the columns Carrera / Materia / Docente / Correo
 (the header row is found automatically, and matching ignores case and accents). It also reads
@@ -84,14 +92,24 @@ Never read or commit `.env`. `backup.sql` / `backup_neon.sql` are committed Post
 
 ```
 Carrera (codigo unique, duracion_anos 3|4|5)
-└── Materia (FK carrera; ano 1–5; cuatrimestre 1|2|3=Anual; docente FK→User, nullable)
+└── PlanEstudio (FK carrera, related_name 'planes'; codigo blank OK, unique per carrera when non-empty)
+    └── Materia (FK plan; ano 1–5; cuatrimestre 1|2|3=Anual; docente FK→User, nullable)
     └── Horario (OneToOne materia; primer_dia_actividades)
         └── HorarioBloque (FK horario; dia_semana lunes..sabado; hora_inicio/fin; aula FK→Aula, nullable)
 Aula (ubicacion choice, planta choice, nombre; unique together)
 MateriaAsignacion (usuario, materia) unique together — which editor may edit which materia
+DirectorCarrera (usuario, carrera) unique together — directors edit every materia of their carrera
 PerfilEditor (OneToOne usuario; creado_por FK→User) — which manager created a user
 ```
 
+- **Materias belong to a plan, not to a carrera.** `Materia.carrera` and `Materia.carrera_id` are
+  read-only *properties* (`self.plan.carrera`), so templates can keep using `materia.carrera.nombre`.
+  ORM lookups have to go through the plan: `plan__carrera=`, `materia__plan__carrera`,
+  `Count('planes__materias')`, and `select_related('plan__carrera')` to avoid a query per row.
+  `Materia.objects.filter(carrera=...)` and `carrera.materias` no longer exist. Every new carrera
+  starts with an empty-code plan (`carrera_create` and `actualizar_carreras` create it). Migrations
+  0013–0015 created one plan per carrera and moved every materia into it. Plan codes are entered in
+  `/admin/` → Planes de estudios, where `codigo` is editable from the list.
 - Exactly one `Horario` per `Materia`, accessed as `materia.horario` (raises if missing —
   views use `getattr(materia, 'horario', None)` or `hasattr`).
 - `cuatrimestre == 3` (Anual) materias are shown in **both** semesters of the public calendar.
@@ -100,20 +118,27 @@ PerfilEditor (OneToOne usuario; creado_por FK→User) — which manager created 
 
 ## Roles and permissions
 
-Roles are Django `Group`s: `admin`, `manager`, `editor`, all created by data migrations
-(0002 and 0007). Superusers count as admin. Helpers are in `horarios/decorators.py`:
+Roles are Django `Group`s: `admin`, `manager`, `editor`, `director`, all created by data migrations
+(0002, 0007 and 0012). Superusers count as admin. Helpers are in `horarios/decorators.py`:
 
 | Decorator / helper | Allows |
 |---|---|
 | `admin_required`, `is_admin` | superuser or `admin` group |
 | `manager_or_admin_required`, `is_manager_or_admin` | + `manager` |
-| `editor_or_admin_required` | + `manager`, `editor` (any panel user) |
+| `editor_or_admin_required` | + `manager`, `editor`, `director` (any panel user) |
+| `puede_editar_materia(user, materia)` | admin, assigned editor, or director of the materia's carrera |
+| `filtro_materias_editables(user)` | `Q` over `Materia` for the same rule (non-admins) |
 
 Object-level rules are enforced **inside views**, not by decorators. Preserve them when you
 change or add views:
 
-- Non-admins may only edit or delete a `Horario` when a `MateriaAsignacion(usuario=user, materia=...)`
-  exists. This applies to managers too.
+- Non-admins may only edit or delete a `Horario` when `puede_editar_materia` allows it. That means a
+  `MateriaAsignacion` for that materia, or being in the `director` group with a `DirectorCarrera`
+  row for the carrera of the materia's plan, which covers every plan of that carrera. This applies to managers too. In `horario_materia_list` the carrera dropdown
+  only lists the careers the user can edit, and it is preselected when there is only one.
+- Only admins create directors: the role `director` plus the field "Carreras que dirige" in the user form,
+  synced by `_CarrerasDirigidasMixin` in `forms.py`. Changing the role away from director deletes
+  the user's `DirectorCarrera` rows.
 - Managers see, edit and delete only the users whose `PerfilEditor.creado_por` is themselves, and
   only those users' assignments. They cannot touch admins and can only grant the `editor` role
   (`ROL_CHOICES_MANAGER` in `forms.py`).
@@ -147,7 +172,11 @@ and **also sets `Materia.docente`** to that user for the assigned materias, clea
   built by `_workbook_horarios_carrera`. `_datos_conflictos` flags overlapping blocks in the same aula and day, **except** when both
   materias have the same `docente` (treated as a shared or merged class).
 - Heavy imports (`openpyxl`, `xhtml2pdf`) happen inside the export view functions.
-- `horarios/admin.py` also registers everything in the Django admin (`/admin/`).
+- `horarios/admin.py` registers every model in the Django admin (`/admin/`) and replaces the
+  default `User` admin with `UsuarioAdmin`, which adds role, profile, carreras and assignments inlines.
+  Counts in the changelists come from `get_queryset` annotations or `list_select_related` to
+  avoid a query per row. `search_fields` must point to text fields (`docente__last_name`), never
+  to a FK such as `docente`, which raises a `FieldError` on search. `DjangoAdminTests` loads every changelist.
 
 ## Known inconsistencies (don't be surprised)
 

@@ -16,6 +16,7 @@ COLUMNAS = [
     ('ID materia',   11, False),
     ('Carrera',      48, False),
     ('Código',        9, False),
+    ('Plan',         14, False),
     ('Año',           8, False),
     ('Cuatrimestre', 16, False),
     ('Materia',      50, False),
@@ -35,7 +36,7 @@ INSTRUCCIONES = [
      'y poné el otro docente en la copia.', False),
     ('6. Las materias que no tengan docente se dejan en blanco y se ignoran.', False),
     ('', False),
-    ('No modifiques las columnas grises (ID materia, Carrera, Código, Año, Cuatrimestre, Materia): '
+    ('No modifiques las columnas grises (ID materia, Carrera, Código, Plan, Año, Cuatrimestre, Materia): '
      'el ID es lo que identifica a cada materia.', True),
     ('Podés ordenar y filtrar libremente, pero no cambies los encabezados de la fila 1.', False),
     ('Si una materia no aparece en la lista, primero hay que darla de alta en el sistema.', False),
@@ -55,11 +56,11 @@ class Command(BaseCommand):
         from openpyxl.utils import get_column_letter
         from openpyxl.worksheet.datavalidation import DataValidation
 
-        materias = Materia.objects.select_related('carrera', 'docente').order_by(
-            'carrera__nombre', 'ano', 'cuatrimestre', 'nombre'
+        materias = Materia.objects.select_related('plan__carrera', 'docente').order_by(
+            'plan__carrera__nombre', 'plan__codigo', 'ano', 'cuatrimestre', 'nombre'
         )
         if options.get('carrera'):
-            materias = materias.filter(carrera__codigo=options['carrera'])
+            materias = materias.filter(plan__carrera__codigo=options['carrera'])
             if not materias.exists():
                 raise CommandError(f'No hay materias para la carrera {options["carrera"]}.')
 
@@ -87,6 +88,7 @@ class Command(BaseCommand):
                 m.pk,
                 m.carrera.nombre,
                 m.carrera.codigo,
+                m.plan.codigo or 'sin código',
                 m.ano,
                 m.get_cuatrimestre_display(),
                 m.nombre,

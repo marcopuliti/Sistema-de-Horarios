@@ -11,7 +11,12 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import Aula, Carrera, Horario, HorarioBloque, Materia, MateriaAsignacion, PerfilEditor
+from .models import Aula, Carrera, Horario, HorarioBloque, Materia, MateriaAsignacion, PerfilEditor, PlanEstudio
+
+
+def _plan(carrera):
+    """Plan sin código de la carrera (lo crea si no existe)."""
+    return PlanEstudio.objects.get_or_create(carrera=carrera, codigo='')[0]
 
 
 class ExportHorariosCarreraTests(TestCase):
@@ -20,20 +25,20 @@ class ExportHorariosCarreraTests(TestCase):
         self.otra = Carrera.objects.create(nombre='Otra Carrera', codigo='TEST2', duracion_anos=4)
         aula = Aula.objects.create(ubicacion='bloque_i', planta='pb', nombre='10')
 
-        m1 = Materia.objects.create(carrera=self.carrera, nombre='Álgebra', codigo='A1', ano=1, cuatrimestre=1)
+        m1 = Materia.objects.create(plan=_plan(self.carrera), nombre='Álgebra', codigo='A1', ano=1, cuatrimestre=1)
         h1 = Horario.objects.create(materia=m1, primer_dia_actividades=datetime.date(2026, 3, 9))
         HorarioBloque.objects.create(horario=h1, dia_semana='miercoles',
                                      hora_inicio=datetime.time(10), hora_fin=datetime.time(12), aula=aula)
         HorarioBloque.objects.create(horario=h1, dia_semana='lunes',
                                      hora_inicio=datetime.time(8), hora_fin=datetime.time(10))
 
-        m3 = Materia.objects.create(carrera=self.carrera, nombre='Física Anual', ano=3, cuatrimestre=3)
+        m3 = Materia.objects.create(plan=_plan(self.carrera), nombre='Física Anual', ano=3, cuatrimestre=3)
         h3 = Horario.objects.create(materia=m3, primer_dia_actividades=datetime.date(2026, 3, 16))
         HorarioBloque.objects.create(horario=h3, dia_semana='viernes',
                                      hora_inicio=datetime.time(14), hora_fin=datetime.time(16))
 
         # Materia sin horario: no debe aparecer
-        Materia.objects.create(carrera=self.carrera, nombre='Sin Horario', ano=2, cuatrimestre=2)
+        Materia.objects.create(plan=_plan(self.carrera), nombre='Sin Horario', ano=2, cuatrimestre=2)
 
         self.admin = User.objects.create_user('admin1', password='x')
         self.admin.groups.add(Group.objects.get(name='admin'))
@@ -91,8 +96,8 @@ class ExportHorariosCarreraTests(TestCase):
 class ImportarDocentesTests(TestCase):
     def setUp(self):
         self.carrera = Carrera.objects.create(nombre='Ingeniería de Prueba', codigo='TEST9', duracion_anos=5)
-        self.algebra = Materia.objects.create(carrera=self.carrera, nombre='Álgebra Lineal', ano=1, cuatrimestre=1)
-        self.fisica = Materia.objects.create(carrera=self.carrera, nombre='Física I', ano=1, cuatrimestre=2)
+        self.algebra = Materia.objects.create(plan=_plan(self.carrera), nombre='Álgebra Lineal', ano=1, cuatrimestre=1)
+        self.fisica = Materia.objects.create(plan=_plan(self.carrera), nombre='Física I', ano=1, cuatrimestre=2)
         self.tmpdir = tempfile.mkdtemp()
 
     def _excel(self, filas, encabezado=('Carrera', 'Materia', 'Docente', 'Correo')):
@@ -197,9 +202,9 @@ class CambioPasswordObligatorioTests(TestCase):
 class PlantillaDocentesTests(TestCase):
     def test_plantilla_completada_se_importa(self):
         carrera = Carrera.objects.create(nombre='Carrera Plantilla', codigo='TPL01', duracion_anos=5)
-        opt1 = Materia.objects.create(carrera=carrera, nombre='Optativa', ano=4, cuatrimestre=1)
-        opt2 = Materia.objects.create(carrera=carrera, nombre='Optativa', ano=5, cuatrimestre=1)
-        Materia.objects.create(carrera=carrera, nombre='Química', ano=1, cuatrimestre=1)
+        opt1 = Materia.objects.create(plan=_plan(carrera), nombre='Optativa', ano=4, cuatrimestre=1)
+        opt2 = Materia.objects.create(plan=_plan(carrera), nombre='Optativa', ano=5, cuatrimestre=1)
+        Materia.objects.create(plan=_plan(carrera), nombre='Química', ano=1, cuatrimestre=1)
 
         ruta = os.path.join(tempfile.mkdtemp(), 'plantilla.xlsx')
         call_command('plantilla_docentes', ruta, '--carrera', 'TPL01', stdout=io.StringIO())
@@ -214,8 +219,8 @@ class PlantillaDocentesTests(TestCase):
         # Completar solo la Optativa de 5° año; el resto queda en blanco
         for fila in ws.iter_rows(min_row=2):
             if fila[0].value == opt2.pk:
-                fila[6].value = 'Gómez, Laura'
-                fila[7].value = 'laura@example.com'
+                fila[7].value = 'Gómez, Laura'
+                fila[8].value = 'laura@example.com'
         wb.save(ruta)
 
         salida = io.StringIO()
@@ -227,3 +232,282 @@ class PlantillaDocentesTests(TestCase):
         )
         self.assertNotIn(opt1.pk, MateriaAsignacion.objects.values_list('materia_id', flat=True))
         self.assertNotIn('Filas no procesadas', salida.getvalue())
+
+
+class DirectorCarreraTests(TestCase):
+    def setUp(self):
+        from .models import DirectorCarrera
+        self.propia = Carrera.objects.create(nombre='Carrera Propia', codigo='DIR01', duracion_anos=5)
+        self.ajena = Carrera.objects.create(nombre='Carrera Ajena', codigo='DIR02', duracion_anos=5)
+        self.mat_propia = Materia.objects.create(plan=_plan(self.propia), nombre='Análisis I', ano=1, cuatrimestre=1)
+        self.mat_ajena = Materia.objects.create(plan=_plan(self.ajena), nombre='Geología I', ano=1, cuatrimestre=1)
+
+        self.director = User.objects.create_user('director1', password='Clave-Director-123')
+        self.director.groups.add(Group.objects.get(name='director'))
+        DirectorCarrera.objects.create(usuario=self.director, carrera=self.propia)
+
+        self.admin = User.objects.create_user('admin2', password='x')
+        self.admin.groups.add(Group.objects.get(name='admin'))
+        self.manager = User.objects.create_user('manager2', password='x')
+        self.manager.groups.add(Group.objects.get(name='manager'))
+
+    def _post_horario(self, materia):
+        return self.client.post(reverse('horario_editar', args=[materia.pk]), {
+            'primer_dia_actividades': '2026-03-09',
+            'bloques-TOTAL_FORMS': '1', 'bloques-INITIAL_FORMS': '0',
+            'bloques-MIN_NUM_FORMS': '1', 'bloques-MAX_NUM_FORMS': '1000',
+            'bloques-0-dia_semana': 'lunes',
+            'bloques-0-hora_inicio': '08:00', 'bloques-0-hora_fin': '10:00',
+            'bloques-0-aula': '',
+        })
+
+    def test_edita_horarios_de_su_carrera_sin_asignaciones(self):
+        self.client.force_login(self.director)
+        self.assertEqual(self.client.get(reverse('horario_editar', args=[self.mat_propia.pk])).status_code, 200)
+        resp = self._post_horario(self.mat_propia)
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(Horario.objects.filter(materia=self.mat_propia).exists())
+        resp = self.client.post(reverse('horario_eliminar', args=[self.mat_propia.pk]))
+        self.assertFalse(Horario.objects.filter(materia=self.mat_propia).exists())
+
+    def test_no_edita_otras_carreras(self):
+        self.client.force_login(self.director)
+        self.assertEqual(self.client.get(reverse('horario_editar', args=[self.mat_ajena.pk])).status_code, 403)
+        self.assertEqual(self._post_horario(self.mat_ajena).status_code, 403)
+        self.assertFalse(Horario.objects.filter(materia=self.mat_ajena).exists())
+
+    def test_lista_y_dashboard(self):
+        self.client.force_login(self.director)
+        # Con una sola carrera, la lista la preselecciona
+        resp = self.client.get(reverse('horario_materia_list'))
+        self.assertContains(resp, 'Análisis I')
+        self.assertNotContains(resp, 'Carrera Ajena')
+        # Pedir la carrera ajena a mano no muestra nada
+        resp = self.client.get(reverse('horario_materia_list'), {'carrera': self.ajena.pk})
+        self.assertNotContains(resp, 'Geología I')
+
+        resp = self.client.get(reverse('panel_dashboard'))
+        self.assertContains(resp, 'Carrera Propia')
+        self.assertContains(resp, 'Gestionar horarios')
+
+    def test_admin_crea_y_edita_director(self):
+        from .models import DirectorCarrera
+        self.client.force_login(self.admin)
+        datos = {
+            'username': 'nueva.directora', 'first_name': 'Ana', 'last_name': 'Ruiz', 'email': 'ana@example.com',
+            'password1': 'Clave-Segura-2026', 'password2': 'Clave-Segura-2026', 'rol': 'director',
+        }
+        # Sin carreras no se puede
+        resp = self.client.post(reverse('usuario_create'), datos)
+        self.assertContains(resp, 'Elegí al menos una carrera')
+        self.assertFalse(User.objects.filter(username='nueva.directora').exists())
+
+        resp = self.client.post(reverse('usuario_create'), {**datos, 'carreras_dirigidas': [self.propia.pk, self.ajena.pk]})
+        self.assertRedirects(resp, reverse('usuario_list'))
+        ana = User.objects.get(username='nueva.directora')
+        self.assertTrue(ana.groups.filter(name='director').exists())
+        self.assertEqual(DirectorCarrera.objects.filter(usuario=ana).count(), 2)
+        self.assertContains(self.client.get(reverse('usuario_list')), 'DIR02')
+
+        # Al pasarla a editor pierde las carreras
+        resp = self.client.post(reverse('usuario_edit', args=[ana.pk]), {
+            'username': 'nueva.directora', 'first_name': 'Ana', 'last_name': 'Ruiz',
+            'email': 'ana@example.com', 'rol': 'editor',
+        })
+        self.assertRedirects(resp, reverse('usuario_list'))
+        self.assertFalse(DirectorCarrera.objects.filter(usuario=ana).exists())
+
+    def test_manager_no_puede_crear_directores(self):
+        self.client.force_login(self.manager)
+        resp = self.client.post(reverse('usuario_create'), {
+            'username': 'x', 'password1': 'Clave-Segura-2026', 'password2': 'Clave-Segura-2026',
+            'rol': 'director', 'carreras_dirigidas': [self.propia.pk],
+        })
+        self.assertEqual(resp.status_code, 200)  # formulario inválido
+        self.assertFalse(User.objects.filter(username='x').exists())
+
+
+class DjangoAdminTests(TestCase):
+    """Todas las pantallas de /admin/ cargan, buscan y filtran sin errores."""
+
+    def setUp(self):
+        from .models import DirectorCarrera
+        self.su = User.objects.create_superuser('root', 'root@example.com', 'x')
+        self.carrera = Carrera.objects.create(nombre='Carrera Admin', codigo='ADM01', duracion_anos=4)
+        self.docente = User.objects.create_user('doc.admin', first_name='Laura', last_name='Gómez', password='x')
+        self.docente.groups.add(Group.objects.get(name='director'))
+        DirectorCarrera.objects.create(usuario=self.docente, carrera=self.carrera)
+        self.materia = Materia.objects.create(plan=_plan(self.carrera), nombre='Topología', ano=2,
+                                              cuatrimestre=1, docente=self.docente)
+        MateriaAsignacion.objects.create(usuario=self.docente, materia=self.materia)
+        PerfilEditor.objects.create(usuario=self.docente, creado_por=self.su)
+        aula = Aula.objects.create(ubicacion='bloque_ii', planta='p1', nombre='22')
+        self.horario = Horario.objects.create(materia=self.materia, primer_dia_actividades=datetime.date(2026, 3, 9))
+        HorarioBloque.objects.create(horario=self.horario, dia_semana='martes',
+                                     hora_inicio=datetime.time(9), hora_fin=datetime.time(11), aula=aula)
+        self.client.force_login(self.su)
+
+    def test_listados_y_busquedas(self):
+        modelos = ['auth_user', 'horarios_carrera', 'horarios_materia', 'horarios_aula', 'horarios_horario',
+                   'horarios_materiaasignacion', 'horarios_directorcarrera', 'horarios_perfileditor']
+        for m in modelos:
+            url = reverse(f'admin:{m}_changelist')
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+            self.assertEqual(self.client.get(url, {'q': 'Gómez'}).status_code, 200, f'{url}?q=')
+
+        self.assertContains(self.client.get(reverse('admin:horarios_carrera_changelist')), 'Laura Gómez')
+        self.assertContains(self.client.get(reverse('admin:auth_user_changelist')), 'director')
+        resp = self.client.get(reverse('admin:horarios_materia_changelist'), {'tiene_horario': 'no'})
+        self.assertNotContains(resp, 'Topología')
+
+    def test_fichas(self):
+        urls = [
+            reverse('admin:auth_user_change', args=[self.docente.pk]),
+            reverse('admin:auth_user_add'),
+            reverse('admin:horarios_carrera_change', args=[self.carrera.pk]),
+            reverse('admin:horarios_materia_change', args=[self.materia.pk]),
+            reverse('admin:horarios_horario_change', args=[self.horario.pk]),
+        ]
+        for url in urls:
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+        resp = self.client.get(reverse('admin:auth_user_change', args=[self.docente.pk]))
+        self.assertContains(resp, 'Carreras que dirige')
+        self.assertContains(resp, 'Materias asignadas')
+
+
+class ImportarDirectoresTests(TestCase):
+    def setUp(self):
+        from .models import DirectorCarrera
+        self.DirectorCarrera = DirectorCarrera
+        self.comp = Carrera.objects.create(nombre='Ingeniería en Pruebas', codigo='PRB01', duracion_anos=5)
+        self.web = Carrera.objects.create(nombre='Tecnicatura en Pruebas', codigo='PRB02', duracion_anos=3)
+        self.tmp = tempfile.mkdtemp()
+
+    def _csv(self, texto):
+        ruta = os.path.join(self.tmp, 'directores.csv')
+        with open(ruta, 'w', encoding='utf-8') as f:
+            f.write(texto)
+        return ruta
+
+    def _importar(self, ruta, *args):
+        out = io.StringIO()
+        call_command('importar_directores', ruta, *args, stdout=out)
+        return out.getvalue()
+
+    def test_formato_listado_con_titulos(self):
+        ruta = self._csv(
+            'Carrera\tNombre\tEmail\n'
+            'PRB01\tMg. Ing. Roberto KIESSLING DURAN\tRKiessling@Example.com\n'
+            'tecnicatura en pruebas\tDra. María Elizabeth Medici\tmaria@example.com\n'
+            'Carrera Que No Existe\tLic. Otro\totro@example.com\n'
+        )
+        salida = self._importar(ruta)
+
+        roberto = User.objects.get(username='rkiessling@example.com')
+        self.assertEqual((roberto.first_name, roberto.last_name), ('Roberto', 'Kiessling Duran'))
+        self.assertTrue(roberto.check_password('rkiessling@example.com'))
+        self.assertTrue(roberto.groups.filter(name='director').exists())
+        self.assertTrue(self.DirectorCarrera.objects.filter(usuario=roberto, carrera=self.comp).exists())
+
+        maria = User.objects.get(username='maria@example.com')
+        self.assertEqual(maria.first_name, 'María Elizabeth Medici')  # sin pista de apellido: todo al nombre
+        self.assertTrue(self.DirectorCarrera.objects.filter(usuario=maria, carrera=self.web).exists())
+
+        self.assertIn('no encontré la carrera "Carrera Que No Existe"', salida)
+        self.assertFalse(User.objects.filter(username='otro@example.com').exists())
+
+        # Puede entrar y editar horarios de su carrera (tras el cambio de contraseña obligatorio)
+        materia = Materia.objects.create(plan=_plan(self.comp), nombre='Circuitos', ano=1, cuatrimestre=1)
+        self.client.post(reverse('login'), {'username': 'rkiessling@example.com',
+                                            'password': 'rkiessling@example.com'})
+        self.assertRedirects(self.client.get(reverse('panel_dashboard')), reverse('password_change'))
+        self.client.post(reverse('password_change'), {
+            'old_password': 'rkiessling@example.com',
+            'new_password1': 'Direccion-2026-Segura', 'new_password2': 'Direccion-2026-Segura',
+        })
+        self.assertEqual(self.client.get(reverse('horario_editar', args=[materia.pk])).status_code, 200)
+
+    def test_con_apellido_cuenta_existente_y_dry_run(self):
+        existente = User.objects.create_user('nora@example.com', email='nora@example.com', password='Propia-123-xyz')
+        existente.groups.add(Group.objects.get(name='editor'))
+        ruta = self._csv(
+            'Carrera,Título,Nombre,Apellido,Email\n'
+            'PRB02,Prof.,Luis Gonzalo,Molina Munafó,luis@example.com\n'
+            'PRB01,Dra.,Nora,Reyes,nora@example.com\n'
+        )
+        salida = self._importar(ruta, '--dry-run')
+        self.assertIn('MODO PRUEBA', salida)
+        self.assertFalse(User.objects.filter(username='luis@example.com').exists())
+        self.assertFalse(self.DirectorCarrera.objects.exists())
+
+        self._importar(ruta)
+        luis = User.objects.get(username='luis@example.com')
+        self.assertEqual((luis.first_name, luis.last_name), ('Luis Gonzalo', 'Molina Munafó'))
+        existente.refresh_from_db()
+        self.assertTrue(existente.check_password('Propia-123-xyz'))  # no se toca
+        self.assertEqual(set(existente.groups.values_list('name', flat=True)), {'editor', 'director'})
+
+        # Re-ejecutar no duplica
+        self._importar(ruta)
+        self.assertEqual(self.DirectorCarrera.objects.count(), 2)
+
+
+class PlanEstudioTests(TestCase):
+    def setUp(self):
+        from .models import DirectorCarrera
+        self.carrera = Carrera.objects.create(nombre='Carrera Con Planes', codigo='PLN01', duracion_anos=5)
+        self.otra = Carrera.objects.create(nombre='Otra Con Planes', codigo='PLN02', duracion_anos=5)
+        self.plan_viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='')
+        self.plan_nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='')
+        self.plan_otra = PlanEstudio.objects.create(carrera=self.otra, codigo='')
+        self.m_vieja = Materia.objects.create(plan=self.plan_viejo, nombre='Cálculo (plan viejo)', ano=1, cuatrimestre=1)
+        self.m_nueva = Materia.objects.create(plan=self.plan_nuevo, nombre='Cálculo (plan nuevo)', ano=1, cuatrimestre=1)
+        self.m_otra = Materia.objects.create(plan=self.plan_otra, nombre='Materia de Otra', ano=1, cuatrimestre=1)
+
+        self.director = User.objects.create_user('dir.planes', password='Clave-Planes-2026')
+        self.director.groups.add(Group.objects.get(name='director'))
+        DirectorCarrera.objects.create(usuario=self.director, carrera=self.carrera)
+
+    def test_materia_deriva_la_carrera_del_plan(self):
+        self.assertEqual(self.m_nueva.carrera, self.carrera)
+        self.assertEqual(self.m_nueva.carrera_id, self.carrera.pk)
+        self.assertEqual(Materia.objects.filter(plan__carrera=self.carrera).count(), 2)
+
+    def test_director_edita_materias_de_todos_los_planes_de_su_carrera(self):
+        self.client.force_login(self.director)
+        for materia in (self.m_vieja, self.m_nueva):
+            self.assertEqual(self.client.get(reverse('horario_editar', args=[materia.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse('horario_editar', args=[self.m_otra.pk])).status_code, 403)
+
+        resp = self.client.get(reverse('horario_materia_list'))
+        self.assertContains(resp, 'Cálculo (plan viejo)')
+        self.assertContains(resp, 'Cálculo (plan nuevo)')
+        self.assertContains(resp, 'Plan sin código')  # con varios planes se muestra el plan de cada materia
+        self.assertNotContains(resp, 'Materia de Otra')
+
+    def test_codigo_de_plan(self):
+        from django.db import IntegrityError, transaction
+        # Varios planes sin código en la misma carrera: permitido (ya hay dos en setUp)
+        self.plan_viejo.codigo = '28/12'
+        self.plan_viejo.save()
+        PlanEstudio.objects.create(carrera=self.otra, codigo='28/12')  # mismo código en otra carrera: ok
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PlanEstudio.objects.create(carrera=self.carrera, codigo='28/12')
+        self.assertEqual(str(self.plan_viejo), 'PLN01 – Plan 28/12')
+
+    def test_nueva_carrera_desde_el_panel_trae_un_plan(self):
+        admin = User.objects.create_user('admin.planes', password='x')
+        admin.groups.add(Group.objects.get(name='admin'))
+        self.client.force_login(admin)
+        self.client.post(reverse('carrera_create'), {'nombre': 'Carrera Nueva', 'codigo': 'NUE01', 'duracion_anos': 4})
+        nueva = Carrera.objects.get(codigo='NUE01')
+        self.assertEqual(nueva.planes.count(), 1)
+
+        # El formulario de materia ofrece los planes y guarda la materia en el plan elegido
+        resp = self.client.post(reverse('materia_create'), {
+            'plan': self.plan_nuevo.pk, 'nombre': 'Materia Panel', 'codigo': '', 'docente': '',
+            'ano': 2, 'cuatrimestre': 1,
+        })
+        self.assertRedirects(resp, reverse('materia_list_panel'))
+        self.assertEqual(Materia.objects.get(nombre='Materia Panel').plan, self.plan_nuevo)
+        self.assertContains(self.client.get(reverse('carrera_list_panel')), 'Carrera Nueva')

@@ -33,9 +33,15 @@
                 <span class="badge
                   {% if g.name == 'admin' %}bg-danger
                   {% elif g.name == 'manager' %}bg-warning text-dark
+                  {% elif g.name == 'director' %}bg-success
                   {% else %}bg-primary{% endif %}">
                   {{ g.name }}
                 </span>
+                {% if g.name == 'director' %}
+                  {% for d in u.direcciones.all %}
+                    <span class="badge bg-light text-success border border-success" title="{{ d.carrera.nombre }}">{{ d.carrera.codigo }}</span>
+                  {% endfor %}
+                {% endif %}
               {% empty %}
                 <span class="badge bg-secondary">sin rol</span>
               {% endfor %}

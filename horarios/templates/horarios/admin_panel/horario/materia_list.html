@@ -62,7 +62,10 @@
           {% for materia in materias %}
             {% with h=materia.horario %}
             <tr>
-              <td class="fw-semibold">{{ materia.nombre }}</td>
+              <td class="fw-semibold">
+                {{ materia.nombre }}
+                {% if varios_planes %}<span class="badge bg-light text-dark border fw-normal">{{ materia.plan.nombre_corto }}</span>{% endif %}
+              </td>
               <td>{{ materia.ano }}°</td>
               <td>{{ materia.get_cuatrimestre_display }}</td>
               <td>

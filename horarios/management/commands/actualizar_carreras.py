@@ -7,7 +7,7 @@ Uso:
 """
 
 from django.core.management.base import BaseCommand
-from horarios.models import Carrera
+from horarios.models import Carrera, PlanEstudio
 
 CARRERAS = [
     ('03025', 'Ingeniería Electrónica con Orientación en Sistemas Digitales', 5),
@@ -55,6 +55,7 @@ class Command(BaseCommand):
                 defaults={'nombre': nombre, 'duracion_anos': duracion},
             )
             if created:
+                PlanEstudio.objects.create(carrera=obj, codigo='')  # toda carrera arranca con un plan
                 creadas += 1
             else:
                 actualizadas += 1

@@ -2,7 +2,7 @@ from django import forms
 from django.forms import inlineformset_factory
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.models import User
-from .models import Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula
+from .models import Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula, DirectorCarrera, PlanEstudio
 
 
 BS_INPUT = {'class': 'form-control'}
@@ -23,9 +23,9 @@ class CarreraForm(forms.ModelForm):
 class MateriaForm(forms.ModelForm):
     class Meta:
         model = Materia
-        fields = ['carrera', 'nombre', 'codigo', 'docente', 'ano', 'cuatrimestre']
+        fields = ['plan', 'nombre', 'codigo', 'docente', 'ano', 'cuatrimestre']
         widgets = {
-            'carrera':      forms.Select(attrs=BS_SELECT),
+            'plan':         forms.Select(attrs=BS_SELECT),
             'nombre':       forms.TextInput(attrs=BS_INPUT),
             'codigo':       forms.TextInput(attrs=BS_INPUT),
             'docente':      forms.Select(attrs=BS_SELECT),
@@ -43,6 +43,10 @@ class MateriaForm(forms.ModelForm):
             qs = User.objects.none()
         self.fields['docente'].queryset = qs
         self.fields['docente'].empty_label = '— Sin docente —'
+        self.fields['plan'].queryset = PlanEstudio.objects.select_related('carrera').order_by(
+            'carrera__nombre', 'codigo', 'pk'
+        )
+        self.fields['plan'].label_from_instance = lambda p: f'{p.carrera.nombre} · {p.nombre_corto}'
 
 
 class HorarioForm(forms.ModelForm):
@@ -112,11 +116,52 @@ class MateriaAsignacionForm(forms.ModelForm):
                 pass
 
 
-ROL_CHOICES_ADMIN   = [('editor', 'Editor'), ('manager', 'Manager')]
+ROL_CHOICES_ADMIN   = [('editor', 'Editor'), ('director', 'Director de carrera'), ('manager', 'Manager')]
 ROL_CHOICES_MANAGER = [('editor', 'Editor')]
 
 
-class UsuarioCrearForm(forms.ModelForm):
+class _CarrerasDirigidasMixin:
+    """Agrega 'Carreras que dirige' (solo cuando crea/edita un admin) y lo sincroniza
+    con DirectorCarrera al guardar."""
+
+    def _configurar_carreras(self, creator_is_admin):
+        if not creator_is_admin:
+            return
+        self.fields['carreras_dirigidas'] = forms.ModelMultipleChoiceField(
+            queryset=Carrera.objects.all(),
+            required=False,
+            label='Carreras que dirige',
+            widget=forms.SelectMultiple(attrs={**BS_SELECT, 'size': 8}),
+            help_text='Solo para directores de carrera. Ctrl+clic para elegir más de una.',
+        )
+        if self.instance and self.instance.pk:
+            self.fields['carreras_dirigidas'].initial = list(
+                Carrera.objects.filter(directores__usuario=self.instance).values_list('pk', flat=True)
+            )
+
+    def clean(self):
+        cleaned = super().clean()
+        if (
+            'carreras_dirigidas' in self.fields
+            and cleaned.get('rol') == 'director'
+            and not cleaned.get('carreras_dirigidas')
+        ):
+            self.add_error('carreras_dirigidas', 'Elegí al menos una carrera para el director.')
+        return cleaned
+
+    def _guardar_carreras(self, user):
+        if self.cleaned_data.get('rol') != 'director':
+            DirectorCarrera.objects.filter(usuario=user).delete()
+            return
+        if 'carreras_dirigidas' not in self.fields:
+            return
+        carreras = list(self.cleaned_data['carreras_dirigidas'])
+        DirectorCarrera.objects.filter(usuario=user).exclude(carrera__in=carreras).delete()
+        for carrera in carreras:
+            DirectorCarrera.objects.get_or_create(usuario=user, carrera=carrera)
+
+
+class UsuarioCrearForm(_CarrerasDirigidasMixin, forms.ModelForm):
     password1 = forms.CharField(
         label='Contraseña',
         widget=forms.PasswordInput(attrs=BS_INPUT),
@@ -146,6 +191,7 @@ class UsuarioCrearForm(forms.ModelForm):
         if not creator_is_admin:
             self.fields['rol'].choices = ROL_CHOICES_MANAGER
             self.fields['rol'].initial = 'editor'
+        self._configurar_carreras(creator_is_admin)
 
     def clean_password2(self):
         p1 = self.cleaned_data.get('password1')
@@ -161,10 +207,11 @@ class UsuarioCrearForm(forms.ModelForm):
             user.save()
             from django.contrib.auth.models import Group
             user.groups.add(Group.objects.get(name=self.cleaned_data['rol']))
+            self._guardar_carreras(user)
         return user
 
 
-class UsuarioEditarForm(forms.ModelForm):
+class UsuarioEditarForm(_CarrerasDirigidasMixin, forms.ModelForm):
     password_nueva = forms.CharField(
         label='Nueva contraseña',
         required=False,
@@ -196,8 +243,11 @@ class UsuarioEditarForm(forms.ModelForm):
             grupos = list(self.instance.groups.values_list('name', flat=True))
             if 'manager' in grupos:
                 self.fields['rol'].initial = 'manager'
+            elif 'director' in grupos:
+                self.fields['rol'].initial = 'director'
             else:
                 self.fields['rol'].initial = 'editor'
+        self._configurar_carreras(creator_is_admin)
 
     def save(self, commit=True):
         user = super().save(commit=False)
@@ -208,6 +258,7 @@ class UsuarioEditarForm(forms.ModelForm):
             user.save()
             from django.contrib.auth.models import Group
             user.groups.set([Group.objects.get(name=self.cleaned_data['rol'])])
+            self._guardar_carreras(user)
         return user
 
 
@@ -237,3 +288,8 @@ class HorarioFiltroForm(forms.Form):
         required=False,
         widget=forms.Select(attrs=BS_SELECT),
     )
+
+    def __init__(self, *args, carreras=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if carreras is not None:
+            self.fields['carrera'].queryset = carreras

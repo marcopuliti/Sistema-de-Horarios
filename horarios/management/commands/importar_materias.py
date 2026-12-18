@@ -5,6 +5,11 @@ Uso:
     python manage.py importar_materias
     python manage.py importar_materias --carrera 03062   # solo una carrera
     python manage.py importar_materias --limpiar         # borra materias antes de importar
+    python manage.py importar_materias --carrera 03062 --plan 28/12   # a un plan puntual
+
+Las materias se cargan en el plan de estudios de cada carrera. Si la carrera tiene un
+solo plan se usa ese; si no tiene ninguno se crea uno sin código; si tiene varios hay
+que indicar cuál con --carrera y --plan.
 """
 
 import re
@@ -14,7 +19,7 @@ from html.parser import HTMLParser
 
 from django.core.management.base import BaseCommand
 
-from horarios.models import Carrera, Materia
+from horarios.models import Carrera, Materia, PlanEstudio
 
 BASE_URL = 'http://planesestudio.unsl.edu.ar/'
 
@@ -191,14 +196,40 @@ class Command(BaseCommand):
             action='store_true',
             help='Elimina todas las materias existentes antes de importar',
         )
+        parser.add_argument(
+            '--plan',
+            type=str,
+            help='Código del plan de estudios destino (requiere --carrera; se crea si no existe)',
+        )
+
+    def _plan_destino(self, carrera, codigo_plan):
+        """Devuelve el plan donde cargar las materias, o None (con aviso) si es ambiguo."""
+        if codigo_plan:
+            plan, _ = PlanEstudio.objects.get_or_create(carrera=carrera, codigo=codigo_plan)
+            return plan
+        planes = list(carrera.planes.all()[:2])
+        if not planes:
+            return PlanEstudio.objects.create(carrera=carrera, codigo='')
+        if len(planes) > 1:
+            self.stderr.write(f'  [SKIP] {carrera.nombre} tiene varios planes: '
+                              f'indicá cuál con --carrera {carrera.codigo} --plan CODIGO.')
+            return None
+        return planes[0]
 
     def handle(self, *args, **options):
         carrera_filter = options.get('carrera')
         limpiar = options.get('limpiar')
+        codigo_plan = options.get('plan')
+        if codigo_plan and not carrera_filter:
+            self.stderr.write('--plan requiere --carrera (los códigos de plan son por carrera).')
+            return
 
         if limpiar:
             if carrera_filter:
-                count = Materia.objects.filter(carrera__codigo=carrera_filter).delete()[0]
+                qs = Materia.objects.filter(plan__carrera__codigo=carrera_filter)
+                if codigo_plan:
+                    qs = qs.filter(plan__codigo=codigo_plan)
+                count = qs.delete()[0]
                 self.stdout.write(f'  Eliminadas {count} materias de {carrera_filter}')
             else:
                 count = Materia.objects.all().delete()[0]
@@ -221,8 +252,12 @@ class Command(BaseCommand):
                 self.stderr.write(f'  [SKIP] Carrera {codigo} no existe en la base de datos.')
                 continue
 
+            plan = self._plan_destino(carrera, codigo_plan)
+            if plan is None:
+                continue
+
             url = BASE_URL + url_relativa
-            self.stdout.write(f'>> {carrera.nombre} ({codigo})...')
+            self.stdout.write(f'>> {carrera.nombre} ({codigo}) · {plan.nombre_corto}...')
 
             try:
                 html = fetch_html(url)
@@ -244,7 +279,7 @@ class Command(BaseCommand):
                 nombre = m['nombre'].title()
 
                 obj, created = Materia.objects.get_or_create(
-                    carrera=carrera,
+                    plan=plan,
                     codigo=m['codigo'],
                     defaults={
                         'nombre': nombre,

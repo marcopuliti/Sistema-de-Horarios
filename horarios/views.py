@@ -5,7 +5,7 @@ from django.contrib.auth.views import PasswordChangeView
 from django.http import HttpResponseForbidden, JsonResponse
 from django.contrib.auth.models import User
 from django.db.models import Count, Prefetch
-from .models import Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula, PerfilEditor
+from .models import Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula, PerfilEditor, PlanEstudio
 from .forms import (
     CarreraForm, MateriaForm, HorarioForm, HorarioBloqueFormSet, AulaForm,
     MateriaAsignacionForm, HorarioFiltroForm,
@@ -14,7 +14,8 @@ from .forms import (
 from .middleware import SESSION_DEBE_CAMBIAR_PASSWORD
 from .decorators import (
     admin_required, editor_or_admin_required, manager_or_admin_required,
-    is_admin, is_manager_or_admin,
+    is_admin, is_manager_or_admin, is_director,
+    filtro_materias_editables, puede_editar_materia,
 )
 
 DIA_ORDER = {d: i for i, (d, _) in enumerate(HorarioBloque.DIA_CHOICES)}
@@ -54,13 +55,13 @@ class CambiarPasswordView(PasswordChangeView):
 # ─── Vistas públicas ──────────────────────────────────────────────────────────
 
 def home(request):
-    carreras = Carrera.objects.annotate(n_materias=Count('materias')).order_by('nombre')
+    carreras = Carrera.objects.annotate(n_materias=Count('planes__materias')).order_by('nombre')
     return render(request, 'horarios/home.html', {'carreras': carreras})
 
 
 def plan_estudio(request, pk):
     carrera = get_object_or_404(Carrera, pk=pk)
-    materias = Materia.objects.filter(carrera=carrera).order_by('ano', 'cuatrimestre', 'nombre')
+    materias = Materia.objects.filter(plan__carrera=carrera).order_by('ano', 'cuatrimestre', 'nombre')
 
     # Construir estructura: {ano: {1: [...], 2: [...], 3: [...]}}
     plan = {
@@ -210,7 +211,7 @@ def carrera_detail(request, pk):
     horarios = (
         Horario.objects
         .filter(
-            materia__carrera=carrera,
+            materia__plan__carrera=carrera,
             materia__ano=ano,
             materia__cuatrimestre__in=[cuatrimestre, 3],
         )
@@ -319,10 +320,27 @@ def panel_dashboard(request):
             'is_admin_user': False,
             'is_manager_user': True,
         }
+    elif is_director(user):
+        carreras = (
+            Carrera.objects.filter(directores__usuario=user)
+            .annotate(
+                n_materias=Count('planes__materias', distinct=True),
+                n_con_horario=Count('planes__materias__horario', distinct=True),
+            )
+            .order_by('nombre')
+        )
+        for c in carreras:
+            c.n_sin_horario = c.n_materias - c.n_con_horario
+        context = {
+            'carreras_dirigidas': carreras,
+            'is_admin_user': False,
+            'is_manager_user': False,
+            'is_director_user': True,
+        }
     else:
         asignaciones = MateriaAsignacion.objects.filter(
             usuario=user
-        ).select_related('materia__carrera')
+        ).select_related('materia__plan__carrera')
         context = {
             'asignaciones': asignaciones,
             'total_horarios': Horario.objects.filter(
@@ -340,7 +358,19 @@ def panel_dashboard(request):
 def horario_materia_list(request):
     """Lista de materias filtrada por carrera/año/cuatrimestre para gestionar horarios."""
     user = request.user
-    filtro = HorarioFiltroForm(request.GET or None)
+    admin = is_admin(user)
+
+    if admin:
+        carreras = Carrera.objects.all()
+    else:
+        # Solo las carreras donde el usuario tiene algo para editar
+        ids_editables = Materia.objects.filter(filtro_materias_editables(user)).values_list('id', flat=True)
+        carreras = Carrera.objects.filter(planes__materias__id__in=ids_editables).distinct()
+
+    datos = request.GET or None
+    if datos is None and not admin and len(carreras) == 1:
+        datos = {'carrera': carreras[0].pk}  # p. ej. un director con una sola carrera
+    filtro = HorarioFiltroForm(datos, carreras=carreras)
 
     materias = None
     carrera_sel = None
@@ -351,13 +381,11 @@ def horario_materia_list(request):
         cuatrimestre = filtro.cleaned_data.get('cuatrimestre')
 
         if carrera_sel:
-            qs = Materia.objects.filter(carrera=carrera_sel).select_related('carrera')
+            qs = Materia.objects.filter(plan__carrera=carrera_sel).select_related('plan__carrera')
 
-            if not is_admin(user):
-                ids_asignados = MateriaAsignacion.objects.filter(
-                    usuario=user
-                ).values_list('materia_id', flat=True)
-                qs = qs.filter(id__in=ids_asignados)
+            if not admin:
+                ids_editables = Materia.objects.filter(filtro_materias_editables(user)).values_list('id', flat=True)
+                qs = qs.filter(id__in=ids_editables)
 
             if ano:
                 qs = qs.filter(ano=ano)
@@ -374,7 +402,8 @@ def horario_materia_list(request):
         'filtro': filtro,
         'materias': materias,
         'carrera_sel': carrera_sel,
-        'is_admin_user': is_admin(user),
+        'varios_planes': carrera_sel is not None and carrera_sel.planes.count() > 1,
+        'is_admin_user': admin,
     })
 
 
@@ -382,12 +411,10 @@ def horario_materia_list(request):
 
 @editor_or_admin_required
 def horario_editar(request, materia_pk):
-    materia = get_object_or_404(Materia.objects.select_related('carrera'), pk=materia_pk)
-    user = request.user
+    materia = get_object_or_404(Materia.objects.select_related('plan__carrera'), pk=materia_pk)
 
-    if not is_admin(user):
-        if not MateriaAsignacion.objects.filter(usuario=user, materia=materia).exists():
-            return HttpResponseForbidden("No tenés permisos para editar el horario de esta materia.")
+    if not puede_editar_materia(request.user, materia):
+        return HttpResponseForbidden("No tenés permisos para editar el horario de esta materia.")
 
     # Obtener o crear el Horario de esta materia
     horario = getattr(materia, 'horario', None)
@@ -426,12 +453,10 @@ def horario_editar(request, materia_pk):
 
 @editor_or_admin_required
 def horario_eliminar(request, materia_pk):
-    materia = get_object_or_404(Materia.objects.select_related('carrera'), pk=materia_pk)
-    user = request.user
+    materia = get_object_or_404(Materia.objects.select_related('plan__carrera'), pk=materia_pk)
 
-    if not is_admin(user):
-        if not MateriaAsignacion.objects.filter(usuario=user, materia=materia).exists():
-            return HttpResponseForbidden("No tenés permisos.")
+    if not puede_editar_materia(request.user, materia):
+        return HttpResponseForbidden("No tenés permisos.")
 
     horario = getattr(materia, 'horario', None)
     if not horario:
@@ -454,8 +479,9 @@ def horario_eliminar(request, materia_pk):
 @admin_required
 def carrera_list_panel(request):
     carreras = Carrera.objects.annotate(
-        n_materias=Count('materias'),
-        n_horarios=Count('materias__horario'),
+        n_planes=Count('planes', distinct=True),
+        n_materias=Count('planes__materias', distinct=True),
+        n_horarios=Count('planes__materias__horario', distinct=True),
     )
     return render(request, 'horarios/admin_panel/carrera/list.html', {'carreras': carreras})
 
@@ -464,7 +490,8 @@ def carrera_list_panel(request):
 def carrera_create(request):
     form = CarreraForm(request.POST or None)
     if form.is_valid():
-        form.save()
+        carrera = form.save()
+        PlanEstudio.objects.create(carrera=carrera, codigo='')  # toda carrera arranca con un plan
         messages.success(request, 'Carrera creada correctamente.')
         return redirect('carrera_list_panel')
     return render(request, 'horarios/admin_panel/carrera/form.html', {
@@ -492,8 +519,8 @@ def carrera_delete(request, pk):
         carrera.delete()
         messages.success(request, 'Carrera eliminada.')
         return redirect('carrera_list_panel')
-    n_materias = carrera.materias.count()
-    n_horarios = Horario.objects.filter(materia__carrera=carrera).count()
+    n_materias = Materia.objects.filter(plan__carrera=carrera).count()
+    n_horarios = Horario.objects.filter(materia__plan__carrera=carrera).count()
     return render(request, 'horarios/admin_panel/carrera/confirm_delete.html', {
         'object': carrera, 'n_materias': n_materias, 'n_horarios': n_horarios
     })
@@ -505,9 +532,9 @@ def carrera_delete(request, pk):
 def materia_list_panel(request):
     carrera_id = request.GET.get('carrera')
     carreras = Carrera.objects.all()
-    materias = Materia.objects.select_related('carrera')
+    materias = Materia.objects.select_related('plan__carrera')
     if carrera_id:
-        materias = materias.filter(carrera_id=carrera_id)
+        materias = materias.filter(plan__carrera_id=carrera_id)
     return render(request, 'horarios/admin_panel/materia/list.html', {
         'materias': materias,
         'carreras': carreras,
@@ -560,10 +587,10 @@ def materia_delete(request, pk):
 
 @manager_or_admin_required
 def asignacion_list(request):
-    qs = MateriaAsignacion.objects.select_related('usuario', 'materia__carrera')
+    qs = MateriaAsignacion.objects.select_related('usuario', 'materia__plan__carrera')
     if not is_admin(request.user):
         qs = qs.filter(usuario__perfil_editor__creado_por=request.user)
-    asignaciones = qs.order_by('usuario__username', 'materia__carrera__nombre', 'materia__ano')
+    asignaciones = qs.order_by('usuario__username', 'materia__plan__carrera__nombre', 'materia__ano')
     return render(request, 'horarios/admin_panel/asignacion/list.html', {
         'asignaciones': asignaciones
     })
@@ -602,7 +629,7 @@ def asignacion_delete(request, pk):
 @manager_or_admin_required
 def usuario_list(request):
     if is_admin(request.user):
-        usuarios = User.objects.prefetch_related('groups').order_by('username')
+        usuarios = User.objects.prefetch_related('groups', 'direcciones__carrera').order_by('username')
     else:
         # Managers solo ven los usuarios que ellos crearon
         usuarios = User.objects.filter(
@@ -616,8 +643,8 @@ def usuario_list(request):
 def _materias_por_carrera():
     """Devuelve lista de (carrera, [materias]) ordenada para el checklist."""
     from itertools import groupby
-    qs = Materia.objects.select_related('carrera').order_by(
-        'carrera__nombre', 'ano', 'cuatrimestre', 'nombre'
+    qs = Materia.objects.select_related('plan__carrera').order_by(
+        'plan__carrera__nombre', 'ano', 'cuatrimestre', 'nombre'
     )
     resultado = []
     for carrera, mats in groupby(qs, key=lambda m: m.carrera):
@@ -723,10 +750,10 @@ def usuario_delete(request, pk):
 # ─── Reportes (admin + manager) ───────────────────────────────────────────────
 
 def _datos_sin_horario(carrera_id=None):
-    qs = Materia.objects.filter(horario__isnull=True).select_related('carrera')
+    qs = Materia.objects.filter(horario__isnull=True).select_related('plan__carrera')
     if carrera_id:
-        qs = qs.filter(carrera_id=carrera_id)
-    return qs.order_by('carrera__nombre', 'ano', 'cuatrimestre', 'nombre')
+        qs = qs.filter(plan__carrera_id=carrera_id)
+    return qs.order_by('plan__carrera__nombre', 'ano', 'cuatrimestre', 'nombre')
 
 
 def _datos_aulas():
@@ -734,7 +761,7 @@ def _datos_aulas():
     bloques = (
         HorarioBloque.objects
         .exclude(aula__isnull=True)
-        .select_related('aula', 'horario__materia__carrera', 'horario__materia__docente')
+        .select_related('aula', 'horario__materia__plan__carrera', 'horario__materia__docente')
         .order_by('aula__ubicacion', 'aula__planta', 'aula__nombre', 'dia_semana', 'hora_inicio')
     )
     aulas_dict = defaultdict(lambda: {'aula_str': '', 'horas_semanales': 0.0, 'bloques': []})
@@ -763,7 +790,7 @@ def _datos_conflictos():
     bloques = (
         HorarioBloque.objects
         .exclude(aula__isnull=True)
-        .select_related('aula', 'horario__materia__carrera')
+        .select_related('aula', 'horario__materia__plan__carrera')
         .order_by('aula', 'dia_semana', 'hora_inicio')
     )
     por_aula_dia = defaultdict(list)
@@ -1008,16 +1035,17 @@ _XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetm
 _HORARIOS_COLUMNAS = [
     ('Cuatrimestre', 16), ('Materia', 45), ('Código', 12), ('Docente', 28),
     ('Día', 12), ('Hora inicio', 12), ('Hora fin', 12), ('Aula', 38),
-    ('Primer día de actividades', 24),
+    ('Primer día de actividades', 24), ('Plan', 22),
 ]
+_COL_PRIMER_DIA = 9  # columna con formato de fecha
 
 
 def _bloques_horarios(carreras_ids):
     """Bloques horarios de las carreras dadas, con todo lo necesario para exportar."""
     return (
         HorarioBloque.objects
-        .filter(horario__materia__carrera_id__in=carreras_ids)
-        .select_related('aula', 'horario__materia__docente')
+        .filter(horario__materia__plan__carrera_id__in=carreras_ids)
+        .select_related('aula', 'horario__materia__plan', 'horario__materia__docente')
     )
 
 
@@ -1074,8 +1102,9 @@ def _workbook_horarios_carrera(carrera, bloques):
                 b.hora_fin.strftime('%H:%M'),
                 str(b.aula) if b.aula else '—',
                 b.horario.primer_dia_actividades,
+                m.plan.nombre_corto,
             ])
-            ws.cell(row=ws.max_row, column=len(_HORARIOS_COLUMNAS)).number_format = 'DD/MM/YYYY'
+            ws.cell(row=ws.max_row, column=_COL_PRIMER_DIA).number_format = 'DD/MM/YYYY'
         ws.auto_filter.ref = ws.dimensions
 
     return wb

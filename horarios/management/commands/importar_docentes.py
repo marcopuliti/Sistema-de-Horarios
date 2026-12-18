@@ -140,7 +140,7 @@ class Command(BaseCommand):
             carreras[normalizar(c.codigo)] = c
         materias_por_carrera = {}
         materias_por_id = {}
-        for m in Materia.objects.select_related('docente', 'carrera'):
+        for m in Materia.objects.select_related('docente', 'plan__carrera'):
             materias_por_carrera.setdefault(m.carrera_id, {}).setdefault(normalizar(m.nombre), []).append(m)
             materias_por_id[m.pk] = m
 
