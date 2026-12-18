@@ -1,0 +1,60 @@
+{% extends 'horarios/base.html' %}
+{% block title %}Pantallas para el televisor – Ingreso{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'panel_dashboard' %}">Panel</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'ingreso_panel' %}">Ingreso</a></li>
+    <li class="breadcrumb-item active">Pantallas para el televisor</li>
+  </ol>
+</nav>
+
+<h1 class="h2 mb-1"><i class="bi bi-tv"></i> Pantallas para el televisor</h1>
+<p class="text-muted mb-4">
+  Horarios del curso de ingreso en Matemática de todas las carreras, con el estilo de los tableros de los aeropuertos.
+  Se generan con lo cargado en el sistema: si algo cambia, volvé a descargarlas.
+</p>
+
+<div class="row g-4">
+  <div class="col-lg-4">
+    <div class="card shadow-sm mb-3">
+      <div class="card-body">
+        <form method="get" class="mb-3">
+          <label for="titulo" class="form-label fw-semibold">Título</label>
+          <div class="input-group">
+            <input type="text" name="titulo" id="titulo" value="{{ titulo }}" maxlength="40" class="form-control">
+            <button type="submit" class="btn btn-outline-secondary">Actualizar</button>
+          </div>
+        </form>
+        <a href="{% url 'ingreso_pantallas_zip' %}?titulo={{ titulo|urlencode }}" class="btn btn-primary w-100">
+          <i class="bi bi-download"></i> Descargar para el pendrive ({{ paginas|length }} imagen{{ paginas|length|pluralize:"es" }})
+        </a>
+      </div>
+    </div>
+
+    <div class="card shadow-sm">
+      <div class="card-header fw-semibold bg-light"><i class="bi bi-usb-drive"></i> Cómo usarlo en el televisor</div>
+      <div class="card-body small">
+        <ol class="ps-3 mb-0">
+          <li class="mb-1">Descomprimí el archivo ZIP y copiá las imágenes (<code>ingreso_01.jpg</code>, <code>ingreso_02.jpg</code>…) directamente en el pendrive, sin carpetas.</li>
+          <li class="mb-1">Conectá el pendrive al televisor y elegí la entrada <strong>USB</strong> → <strong>Fotos</strong>.</li>
+          <li class="mb-1">Abrí la primera imagen y activá la <strong>presentación</strong> (slideshow) con <strong>repetición</strong>.</li>
+          <li>En las opciones de la presentación, dejá unos <strong>15 segundos</strong> por imagen para que se alcance a leer.</li>
+        </ol>
+        <p class="text-muted mt-2 mb-0">Las imágenes son Full HD (1920×1080), el formato de casi todos los televisores.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    {% for n in paginas %}
+      <div class="mb-3">
+        <div class="small text-muted mb-1">Pantalla {{ n }} de {{ paginas|length }}</div>
+        <img src="{% url 'ingreso_pantalla_imagen' n %}?titulo={{ titulo|urlencode }}" alt="Pantalla {{ n }}"
+             class="img-fluid rounded shadow-sm border" loading="lazy">
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

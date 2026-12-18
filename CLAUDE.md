@@ -194,6 +194,12 @@ change or add views:
   manage them at `/panel/ingreso/consultas/` (`consulta_*` views, `ConsultaIngresoForm`: classroom checkboxes grouped by
   building, plus optional free-text fields for one new classroom, proposed through `Aula.buscar_o_proponer`). `aula_vincular`
   and the pending classroom list also cover `BloqueIngreso` and `ConsultaIngreso.aulas`.
+- **TV screens** (`horarios/pantallas.py`): airport-board-style 1920×1080 JPGs of the Matemática blocks, one row per block,
+  grouped and alphabetised by carrera, with "A CONFIRMAR" for carreras without blocks. They are for the faculty TV,
+  played from a USB stick as a photo slideshow. Drawn with Pillow, using the Bitstream Vera font bundled with
+  reportlab (an xhtml2pdf dependency, so it also exists on Render) and the white emblem. `paginar()` spreads rows evenly across
+  screens without splitting a carrera. Admin or `ingreso` use `/panel/ingreso/pantallas/` for previews, an editable title
+  (default `titulo_por_defecto()`: from July on it is next year's "Ingreso") and a ZIP download (`ingreso_01.jpg`, `ingreso_02.jpg`…).
 - **Proposed classrooms**: any panel user can propose a new building, floor or classroom from the schedule
   form. If the user isn't an admin, the classroom is created with `aprobada=False` and the horario uses it right
   away. Admins review proposals at `/panel/aulas/pendientes/` (`aula_pendiente_list`): `aula_aceptar` sets

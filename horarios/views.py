@@ -1,3 +1,4 @@
+import io
 from django.shortcuts import render, get_object_or_404, redirect
 from django.db import transaction
 from django.urls import reverse, reverse_lazy
@@ -393,6 +394,51 @@ def _consultas_ordenadas():
 
 def _puede_coordinar_ingreso(user):
     return is_admin(user) or is_coordinador_ingreso(user)
+
+
+def _titulo_pantallas(request):
+    from .pantallas import titulo_por_defecto
+    return (request.GET.get('titulo') or '').strip()[:40] or titulo_por_defecto()
+
+
+@panel_required
+def ingreso_pantallas(request):
+    """Imágenes para el televisor de la facultad (estilo tablero de aeropuerto)."""
+    if not _puede_coordinar_ingreso(request.user):
+        return HttpResponseForbidden('Solo Coordinación de ingreso genera las pantallas.')
+    from .pantallas import filas_matematica, paginar
+    titulo = _titulo_pantallas(request)
+    return render(request, 'horarios/admin_panel/ingreso/pantallas.html', {
+        'titulo': titulo,
+        'paginas': range(1, len(paginar(filas_matematica())) + 1),
+    })
+
+
+@panel_required
+def ingreso_pantalla_imagen(request, numero):
+    if not _puede_coordinar_ingreso(request.user):
+        return HttpResponseForbidden()
+    from django.http import HttpResponse
+    from .pantallas import generar_pantallas
+    pantallas = generar_pantallas(_titulo_pantallas(request))
+    if not 1 <= numero <= len(pantallas):
+        raise Http404
+    buffer = io.BytesIO()
+    pantallas[numero - 1].save(buffer, 'JPEG', quality=85)
+    return HttpResponse(buffer.getvalue(), content_type='image/jpeg')
+
+
+@panel_required
+def ingreso_pantallas_zip(request):
+    if not _puede_coordinar_ingreso(request.user):
+        return HttpResponseForbidden()
+    from django.http import HttpResponse
+    from django.utils.text import slugify
+    from .pantallas import zip_pantallas
+    titulo = _titulo_pantallas(request)
+    response = HttpResponse(zip_pantallas(titulo), content_type='application/zip')
+    response['Content-Disposition'] = f'attachment; filename="pantallas_{slugify(titulo)}.zip"'
+    return response
 
 
 @panel_required

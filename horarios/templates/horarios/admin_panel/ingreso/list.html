@@ -11,9 +11,14 @@
 
 <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
   <h1 class="h2 mb-0"><i class="bi bi-stars"></i> Ingreso</h1>
-  <a href="{% url 'ingreso_publico' %}" class="btn btn-outline-secondary btn-sm" target="_blank">
-    <i class="bi bi-box-arrow-up-right"></i> Ver la página pública
-  </a>
+  <div class="d-flex gap-2">
+    {% if puede_matematica %}
+      <a href="{% url 'ingreso_pantallas' %}" class="btn btn-primary btn-sm"><i class="bi bi-tv"></i> Pantallas para el televisor</a>
+    {% endif %}
+    <a href="{% url 'ingreso_publico' %}" class="btn btn-outline-secondary btn-sm" target="_blank">
+      <i class="bi bi-box-arrow-up-right"></i> Ver la página pública
+    </a>
+  </div>
 </div>
 <p class="text-muted mb-4">
   El <strong>curso de ingreso en Matemática</strong> lo carga Coordinación de ingreso;

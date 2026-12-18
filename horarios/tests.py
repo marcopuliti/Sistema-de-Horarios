@@ -1323,3 +1323,66 @@ class CalendarioAulaVisibleTests(TestCase):
         self.assertIn('<div class="cal-block-lugar">Bloque I · Planta baja</div>', html)
         self.assertIn('14:00–14:30 · <strong>Aula 7</strong>', html)  # bloque corto: al lado del horario
         self.assertIn('Bloque I – Planta baja – Aula 36', html)       # completo al pasar el mouse
+
+
+class PantallasTelevisorTests(TestCase):
+    def setUp(self):
+        from .models import BloqueIngreso
+        self.c1 = Carrera.objects.create(nombre='Tecnicatura Universitaria en Pantallas', codigo='TV01', duracion_anos=3)
+        self.c2 = Carrera.objects.create(nombre='Licenciatura en Ciencias de Pantallas', codigo='TV02', duracion_anos=5)
+        aula = Aula.objects.create(ubicacion='Bloque IV', planta='Planta baja', nombre='Aula 30')
+        for dia in ('lunes', 'miercoles'):
+            BloqueIngreso.objects.create(carrera=self.c1, tipo='matematica', dia_semana=dia,
+                                         hora_inicio=datetime.time(8), hora_fin=datetime.time(10), aula=aula)
+        self.coord = User.objects.create_user('coord.tv', password='x')
+        self.coord.groups.add(Group.objects.get(name='ingreso'))
+
+    def test_filas_y_reparto(self):
+        from .pantallas import abreviar_carrera, filas_matematica, paginar, titulo_por_defecto
+        grupos = {g[0]['carrera']: g for g in filas_matematica()}
+        self.assertEqual([f['dia'] for f in grupos[self.c1.nombre]], ['LUNES', 'MIÉRCOLES'])
+        self.assertEqual(grupos[self.c1.nombre][0]['horario'], '08:00 – 10:00')
+        self.assertEqual(grupos[self.c2.nombre][0]['horario'], 'A CONFIRMAR')
+        self.assertEqual(abreviar_carrera('Tecnicatura Universitaria en Web'), 'Tec. Univ. en Web')
+        self.assertEqual(abreviar_carrera('Licenciatura en Ciencias Geológicas'), 'Lic. en Cs. Geológicas')
+
+        # Reparto parejo sin partir carreras: 5 carreras de 3 filas con 11 por pantalla → 2 pantallas (9 y 6)
+        grupos = [[{'carrera': str(i)}] * 3 for i in range(5)]
+        paginas = paginar(grupos, por_pantalla=11)
+        self.assertEqual([len(p) for p in paginas], [9, 6])
+        for pagina in paginas:  # ninguna carrera queda partida
+            nombres = [f['carrera'] for f in pagina]
+            self.assertTrue(all(nombres.count(n) == 3 for n in set(nombres)))
+        self.assertEqual(paginar([], por_pantalla=11), [[]])
+        self.assertEqual(titulo_por_defecto(datetime.date(2026, 12, 18)), 'Ingreso 2027')
+        self.assertEqual(titulo_por_defecto(datetime.date(2027, 2, 1)), 'Ingreso 2027')
+
+    def test_imagenes_y_zip(self):
+        from PIL import Image
+        from .pantallas import generar_pantallas
+        imgs = generar_pantallas('Ingreso 2027')
+        self.assertTrue(imgs)
+        self.assertTrue(all(im.size == (1920, 1080) for im in imgs))
+
+        self.client.force_login(self.coord)
+        resp = self.client.get(reverse('ingreso_pantallas'), {'titulo': 'Ingreso 2027'})
+        self.assertContains(resp, 'Descargar para el pendrive')
+        resp = self.client.get(reverse('ingreso_pantalla_imagen', args=[1]), {'titulo': 'Ingreso 2027'})
+        self.assertEqual(resp['Content-Type'], 'image/jpeg')
+        self.assertEqual(Image.open(io.BytesIO(resp.content)).size, (1920, 1080))
+        self.assertEqual(self.client.get(reverse('ingreso_pantalla_imagen', args=[99])).status_code, 404)
+
+        resp = self.client.get(reverse('ingreso_pantallas_zip'), {'titulo': 'Ingreso 2027'})
+        self.assertIn('pantallas_ingreso-2027.zip', resp['Content-Disposition'])
+        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            nombres = zf.namelist()
+            self.assertEqual(nombres, [f'ingreso_{i:02d}.jpg' for i in range(1, len(nombres) + 1)])
+            self.assertEqual(Image.open(io.BytesIO(zf.read(nombres[0]))).size, (1920, 1080))
+
+    def test_permisos(self):
+        director = User.objects.create_user('dir.tv', password='x')
+        director.groups.add(Group.objects.get(name='director'))
+        self.client.force_login(director)
+        for url in (reverse('ingreso_pantallas'), reverse('ingreso_pantalla_imagen', args=[1]),
+                    reverse('ingreso_pantallas_zip')):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
