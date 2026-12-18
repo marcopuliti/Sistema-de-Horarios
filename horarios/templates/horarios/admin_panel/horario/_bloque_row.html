@@ -1,0 +1,54 @@
+{# Fila de un bloque horario. `f` es el form del bloque; `plantilla` = fila vacía que clona el JS. #}
+<tr class="bloque-row {% if f.DELETE.value %}d-none{% endif %}">
+  {% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
+  <td>
+    {{ f.dia_semana }}
+    {% if f.dia_semana.errors %}<div class="text-danger small">{{ f.dia_semana.errors }}</div>{% endif %}
+  </td>
+  <td>
+    {{ f.hora_inicio }}
+    {% if f.hora_inicio.errors %}<div class="text-danger small">{{ f.hora_inicio.errors }}</div>{% endif %}
+  </td>
+  <td>
+    {{ f.hora_fin }}
+    {% if f.hora_fin.errors %}<div class="text-danger small">{{ f.hora_fin.errors }}</div>{% endif %}
+  </td>
+  <td style="min-width: 270px;">
+    <div class="aula-selector"
+         data-edificio="{{ f.edificio.value|default_if_none:'' }}"
+         data-planta="{{ f.planta.value|default_if_none:'' }}"
+         data-aula="{{ f.aula_elegida.value|default_if_none:'' }}">
+      <select class="form-select form-select-sm sel-edificio" name="{{ f.edificio.html_name }}" aria-label="Edificio"></select>
+      <input type="text" class="form-control form-control-sm mt-1 d-none" maxlength="100"
+             name="{{ f.edificio_nuevo.html_name }}" value="{{ f.edificio_nuevo.value|default_if_none:'' }}"
+             placeholder="Nombre del edificio nuevo">
+
+      <select class="form-select form-select-sm mt-1 sel-planta" name="{{ f.planta.html_name }}" aria-label="Planta"></select>
+      <input type="text" class="form-control form-control-sm mt-1 d-none" maxlength="50"
+             name="{{ f.planta_nueva.html_name }}" value="{{ f.planta_nueva.value|default_if_none:'' }}"
+             placeholder="Planta nueva (p. ej. 1° Piso)">
+
+      <select class="form-select form-select-sm mt-1 sel-aula" name="{{ f.aula_elegida.html_name }}" aria-label="Aula"></select>
+      <input type="text" class="form-control form-control-sm mt-1 d-none" maxlength="100"
+             name="{{ f.aula_nueva.html_name }}" value="{{ f.aula_nueva.value|default_if_none:'' }}"
+             placeholder="Número o nombre del aula nueva">
+    </div>
+    {% for campo in f %}
+      {% if campo.name in 'edificio edificio_nuevo planta planta_nueva aula_elegida aula_nueva' and campo.errors %}
+        <div class="text-danger small">{{ campo.errors|join:" " }}</div>
+      {% endif %}
+    {% endfor %}
+  </td>
+  <td class="text-end">
+    {% if plantilla %}
+      <button type="button" class="btn btn-sm btn-outline-danger remove-new-btn" title="Quitar">
+        <i class="bi bi-trash"></i>
+      </button>
+    {% elif f.DELETE %}
+      <label class="btn btn-sm btn-outline-danger delete-btn" title="Eliminar">
+        {{ f.DELETE }}
+        <i class="bi bi-trash"></i>
+      </label>
+    {% endif %}
+  </td>
+</tr>

@@ -8,7 +8,6 @@ urlpatterns = [
     path('carrera/<int:pk>/plan/', views.plan_estudio, name='plan_estudio'),
     path('aulas/', views.aula_list, name='aula_list'),
     path('aulas/<int:pk>/', views.aula_detail, name='aula_detail'),
-    path('panel/horarios/aula-nueva/', views.aula_crear_inline, name='aula_crear_inline'),
 
     # Panel dashboard
     path('panel/', views.panel_dashboard, name='panel_dashboard'),
@@ -30,12 +29,13 @@ urlpatterns = [
     path('panel/materias/<int:pk>/editar/', views.materia_edit, name='materia_edit'),
     path('panel/materias/<int:pk>/eliminar/', views.materia_delete, name='materia_delete'),
 
-    # Asignaciones (admin + manager)
-    path('panel/asignaciones/', views.asignacion_list, name='asignacion_list'),
-    path('panel/asignaciones/nueva/', views.asignacion_create, name='asignacion_create'),
-    path('panel/asignaciones/<int:pk>/eliminar/', views.asignacion_delete, name='asignacion_delete'),
+    # Planes de estudios (solo admin)
+    path('panel/planes/', views.plan_list_panel, name='plan_list_panel'),
+    path('panel/planes/nuevo/', views.plan_create, name='plan_create'),
+    path('panel/planes/<int:pk>/editar/', views.plan_edit, name='plan_edit'),
+    path('panel/planes/<int:pk>/eliminar/', views.plan_delete, name='plan_delete'),
 
-    # Usuarios editores (admin + manager)
+    # Usuarios (solo admin)
     path('panel/usuarios/', views.usuario_list, name='usuario_list'),
     path('panel/usuarios/nuevo/', views.usuario_create, name='usuario_create'),
     path('panel/usuarios/<int:pk>/editar/', views.usuario_edit, name='usuario_edit'),
@@ -46,8 +46,11 @@ urlpatterns = [
     path('panel/aulas/nueva/', views.aula_panel_create, name='aula_panel_create'),
     path('panel/aulas/<int:pk>/editar/', views.aula_panel_edit, name='aula_panel_edit'),
     path('panel/aulas/<int:pk>/eliminar/', views.aula_panel_delete, name='aula_panel_delete'),
+    path('panel/aulas/pendientes/', views.aula_pendiente_list, name='aula_pendiente_list'),
+    path('panel/aulas/<int:pk>/aceptar/', views.aula_aceptar, name='aula_aceptar'),
+    path('panel/aulas/<int:pk>/vincular/', views.aula_vincular, name='aula_vincular'),
 
-    # Reportes (admin + manager)
+    # Reportes (solo admin)
     path('panel/reportes/', views.reporte_index, name='reporte_index'),
     path('panel/reportes/sin-horario/', views.reporte_sin_horario, name='reporte_sin_horario'),
     path('panel/reportes/sin-horario/excel/', views.reporte_sin_horario_excel, name='reporte_sin_horario_excel'),

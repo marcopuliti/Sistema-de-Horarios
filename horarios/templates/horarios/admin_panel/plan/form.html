@@ -1,0 +1,65 @@
+{% extends 'horarios/base.html' %}
+{% block title %}{{ titulo }} – Panel{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'panel_dashboard' %}">Panel</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'plan_list_panel' %}">Planes de estudios</a></li>
+    <li class="breadcrumb-item active">{{ titulo }}</li>
+  </ol>
+</nav>
+
+<h1 class="h2 mb-4"><i class="bi bi-journals"></i> {{ titulo }}</h1>
+
+<div class="card shadow-sm" style="max-width: 560px;">
+  <div class="card-body">
+    <form method="post">
+      {% csrf_token %}
+      {% for field in form %}
+        {% if field.name in "carrera codigo" %}
+          <div class="mb-3">
+            <label for="{{ field.id_for_label }}" class="form-label fw-semibold">
+              {{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}
+            </label>
+            {{ field }}
+            {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+            {% if field.name == 'carrera' and object %}<div class="form-text">Un plan no se puede cambiar de carrera.</div>{% endif %}
+            {% if field.errors %}<div class="text-danger small mt-1">{{ field.errors }}</div>{% endif %}
+          </div>
+        {% endif %}
+      {% endfor %}
+
+      <div class="mb-3">
+        <div class="form-label fw-semibold">Años que se están dictando con este plan</div>
+        <div class="d-flex gap-3 flex-wrap">
+          {% for field in form %}
+            {% if field.name|slice:":10" == "dicta_ano_" %}
+              <div class="form-check">
+                {{ field }}
+                <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.name|slice:"10:" }}° año</label>
+              </div>
+            {% endif %}
+          {% endfor %}
+        </div>
+        <div class="form-text">
+          Dos planes de la misma carrera pueden dictar el mismo año. Los años que la carrera no tiene se ignoran.
+        </div>
+      </div>
+
+      <div class="form-check mb-3">
+        {{ form.es_por_defecto }}
+        <label class="form-check-label fw-semibold" for="{{ form.es_por_defecto.id_for_label }}">{{ form.es_por_defecto.label }}</label>
+        <div class="form-text">{{ form.es_por_defecto.help_text }}</div>
+      </div>
+
+      {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+
+      <div class="d-flex gap-2 mt-4">
+        <button type="submit" class="btn btn-success"><i class="bi bi-check-lg"></i> Guardar</button>
+        <a href="{% url 'plan_list_panel' %}" class="btn btn-secondary"><i class="bi bi-x"></i> Cancelar</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,4 +1,5 @@
 from django.shortcuts import render, get_object_or_404, redirect
+from django.db import transaction
 from django.urls import reverse, reverse_lazy
 from django.contrib import messages
 from django.contrib.auth.views import PasswordChangeView
@@ -6,18 +7,18 @@ from django.http import HttpResponseForbidden, JsonResponse
 from django.contrib.auth.models import User
 from django.db.models import Count, Prefetch
 from .models import (
-    Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula, PerfilEditor, PlanEstudio,
+    Carrera, Materia, Horario, HorarioBloque, Aula, PlanEstudio,
     q_materias_en_dictado,
 )
 from .forms import (
-    CarreraForm, MateriaForm, HorarioForm, HorarioBloqueFormSet, AulaForm,
-    MateriaAsignacionForm, HorarioFiltroForm,
+    CarreraForm, MateriaForm, HorarioForm, HorarioBloqueFormSet, AulaForm, PlanEstudioForm,
+    HorarioFiltroForm,
     UsuarioCrearForm, UsuarioEditarForm, CambiarPasswordForm,
 )
 from .middleware import SESSION_DEBE_CAMBIAR_PASSWORD
 from .decorators import (
-    admin_required, editor_or_admin_required, manager_or_admin_required,
-    is_admin, is_manager_or_admin, is_director,
+    admin_required, director_or_admin_required,
+    is_admin, is_director,
     filtro_materias_editables, puede_editar_materia,
 )
 
@@ -118,7 +119,8 @@ _DIA_DISPLAY = dict(HorarioBloque.DIA_CHOICES)
 
 
 def aula_list(request):
-    aulas = Aula.objects.annotate(n_bloques=Count('bloques'))
+    # Las aulas propuestas que todavía no revisó un admin no se listan
+    aulas = Aula.objects.filter(aprobada=True).annotate(n_bloques=Count('bloques'))
     return render(request, 'horarios/aula_list.html', {'aulas': aulas})
 
 
@@ -202,18 +204,6 @@ def aula_detail(request, pk):
         'time_labels':       time_labels,
         'total_height':      total_height,
     })
-
-
-@editor_or_admin_required
-def aula_crear_inline(request):
-    if request.method != 'POST':
-        return JsonResponse({'error': 'Método no permitido'}, status=405)
-    form = AulaForm(request.POST)
-    if form.is_valid():
-        aula = form.save()
-        return JsonResponse({'pk': aula.pk, 'display': str(aula)})
-    errors = {field: list(errs) for field, errs in form.errors.items()}
-    return JsonResponse({'errors': errors}, status=400)
 
 
 def _entero(valor, por_defecto):
@@ -339,29 +329,20 @@ def carrera_detail(request, pk):
 
 # ─── Panel dashboard ──────────────────────────────────────────────────────────
 
-@editor_or_admin_required
+@director_or_admin_required
 def panel_dashboard(request):
     user = request.user
     if is_admin(user):
         context = {
             'total_carreras': Carrera.objects.count(),
             'total_materias': Materia.objects.count(),
+            'total_planes': PlanEstudio.objects.count(),
+            'n_aulas_pendientes': Aula.objects.filter(aprobada=False).count(),
             'total_horarios': Horario.objects.count(),
             'total_usuarios': User.objects.count(),
             'is_admin_user': True,
-            'is_manager_user': False,
         }
-    elif is_manager_or_admin(user):
-        from django.contrib.auth.models import Group
-        editor_group = Group.objects.filter(name='editor').first()
-        total_editores = User.objects.filter(groups=editor_group).count() if editor_group else 0
-        context = {
-            'total_editores': total_editores,
-            'total_asignaciones': MateriaAsignacion.objects.count(),
-            'is_admin_user': False,
-            'is_manager_user': True,
-        }
-    elif is_director(user):
+    else:  # director (el decorador no deja entrar a nadie más)
         carreras = list(Carrera.objects.filter(directores__usuario=user).order_by('nombre'))
         for c in carreras:
             # Solo materias de los años que se están dictando en cada plan
@@ -369,30 +350,21 @@ def panel_dashboard(request):
             c.n_materias = en_dictado.count()
             c.n_con_horario = en_dictado.filter(horario__isnull=False).count()
             c.n_sin_horario = c.n_materias - c.n_con_horario
+            c.planes_info = [
+                {'nombre': p.nombre_corto, 'anos': p.anos_dictados, 'por_defecto': p.pk == c.plan_por_defecto_id}
+                for p in c.planes.order_by('codigo', 'pk')
+            ]
         context = {
             'carreras_dirigidas': carreras,
             'is_admin_user': False,
-            'is_manager_user': False,
             'is_director_user': True,
-        }
-    else:
-        asignaciones = MateriaAsignacion.objects.filter(
-            usuario=user
-        ).select_related('materia__plan__carrera')
-        context = {
-            'asignaciones': asignaciones,
-            'total_horarios': Horario.objects.filter(
-                materia__asignaciones__usuario=user
-            ).count(),
-            'is_admin_user': False,
-            'is_manager_user': False,
         }
     return render(request, 'horarios/admin_panel/dashboard.html', context)
 
 
 # ─── Horarios: lista de materias con su estado ───────────────────────────────
 
-@editor_or_admin_required
+@director_or_admin_required
 def horario_materia_list(request):
     """Lista de materias filtrada por carrera/año/cuatrimestre para gestionar horarios."""
     user = request.user
@@ -449,7 +421,7 @@ def horario_materia_list(request):
 
 # ─── Editar/crear horario de una materia ─────────────────────────────────────
 
-@editor_or_admin_required
+@director_or_admin_required
 def horario_editar(request, materia_pk):
     materia = get_object_or_404(Materia.objects.select_related('plan__carrera'), pk=materia_pk)
 
@@ -459,39 +431,48 @@ def horario_editar(request, materia_pk):
     # Obtener o crear el Horario de esta materia
     horario = getattr(materia, 'horario', None)
 
+    form_kwargs = {'usuario': request.user}
     if request.method == 'POST':
         form = HorarioForm(request.POST, instance=horario)
-        formset = HorarioBloqueFormSet(request.POST, instance=horario or Horario())
-
-        if form.is_valid():
-            horario_obj = form.save(commit=False)
-            horario_obj.materia = materia
-            horario_obj.save()
-
-            formset = HorarioBloqueFormSet(request.POST, instance=horario_obj)
-            if formset.is_valid():
+        formset = HorarioBloqueFormSet(request.POST, instance=horario or Horario(materia=materia),
+                                       form_kwargs=form_kwargs)
+        # Se guarda todo junto o nada: antes el horario quedaba creado aunque los bloques fallaran
+        if form.is_valid() and formset.is_valid():
+            with transaction.atomic():
+                horario_obj = form.save(commit=False)
+                horario_obj.materia = materia
+                horario_obj.save()
+                formset.instance = horario_obj
                 formset.save()
-                messages.success(request, f'Horario de {materia.nombre} guardado.')
-                url = reverse('horario_materia_list')
-                return redirect(
-                    f"{url}?carrera={materia.carrera_id}"
-                    f"&ano={materia.ano}&cuatrimestre={materia.cuatrimestre}"
-                )
+            messages.success(request, f'Horario de {materia.nombre} guardado.')
+            pendientes = {f.instance.aula for f in formset.forms
+                          if f._aula_a_proponer and f.instance.aula_id and not f.instance.aula.aprobada}
+            for aula in pendientes:
+                messages.info(request, f'El aula "{aula}" quedó registrada como nueva y la va a revisar '
+                                       f'un administrador. Mientras tanto el horario la muestra igual.')
+            url = reverse('horario_materia_list')
+            return redirect(
+                f"{url}?carrera={materia.carrera_id}"
+                f"&ano={materia.ano}&cuatrimestre={materia.cuatrimestre}"
+            )
     else:
         form = HorarioForm(instance=horario)
-        formset = HorarioBloqueFormSet(instance=horario or Horario())
+        formset = HorarioBloqueFormSet(instance=horario or Horario(materia=materia), form_kwargs=form_kwargs)
 
+    aulas = [
+        {'id': a.pk, 'edificio': a.ubicacion, 'planta': a.planta, 'nombre': a.nombre, 'pendiente': not a.aprobada}
+        for a in Aula.objects.all()
+    ]
     return render(request, 'horarios/admin_panel/horario/form.html', {
-        'materia':           materia,
-        'form':              form,
-        'formset':           formset,
-        'horario':           horario,
-        'aulas_disponibles': Aula.objects.all(),
-        'aula_form':         AulaForm(),
+        'materia':  materia,
+        'form':     form,
+        'formset':  formset,
+        'horario':  horario,
+        'aulas_json': aulas,
     })
 
 
-@editor_or_admin_required
+@director_or_admin_required
 def horario_eliminar(request, materia_pk):
     materia = get_object_or_404(Materia.objects.select_related('plan__carrera'), pk=materia_pk)
 
@@ -518,7 +499,7 @@ def horario_eliminar(request, materia_pk):
 
 @admin_required
 def carrera_list_panel(request):
-    carreras = Carrera.objects.annotate(
+    carreras = Carrera.objects.select_related('plan_por_defecto').annotate(
         n_planes=Count('planes', distinct=True),
         n_materias=Count('planes__materias', distinct=True),
         n_horarios=Count('planes__materias__horario', distinct=True),
@@ -572,15 +553,24 @@ def carrera_delete(request, pk):
 
 @admin_required
 def materia_list_panel(request):
-    carrera_id = request.GET.get('carrera')
+    carrera_id = request.GET.get('carrera', '')
+    plan_id = request.GET.get('plan', '')
     carreras = Carrera.objects.all()
-    materias = Materia.objects.select_related('plan__carrera')
-    if carrera_id:
+    materias = Materia.objects.select_related('plan__carrera', 'docente').order_by(
+        'plan__carrera__nombre', 'plan__codigo', 'ano', 'cuatrimestre', 'nombre'
+    )
+    planes = PlanEstudio.objects.none()
+    if carrera_id.isdigit():
         materias = materias.filter(plan__carrera_id=carrera_id)
+        planes = PlanEstudio.objects.filter(carrera_id=carrera_id).order_by('codigo', 'pk')
+        if plan_id.isdigit():
+            materias = materias.filter(plan_id=plan_id)
     return render(request, 'horarios/admin_panel/materia/list.html', {
         'materias': materias,
         'carreras': carreras,
+        'planes': planes,
         'carrera_id_selected': carrera_id,
+        'plan_id_selected': plan_id,
     })
 
 
@@ -625,171 +615,122 @@ def materia_delete(request, pk):
     })
 
 
-# ─── Asignaciones (admin + manager) ──────────────────────────────────────────
+# ─── Planes de estudios (solo admin) ─────────────────────────────────────────
 
-@manager_or_admin_required
-def asignacion_list(request):
-    qs = MateriaAsignacion.objects.select_related('usuario', 'materia__plan__carrera')
-    if not is_admin(request.user):
-        qs = qs.filter(usuario__perfil_editor__creado_por=request.user)
-    asignaciones = qs.order_by('usuario__username', 'materia__plan__carrera__nombre', 'materia__ano')
-    return render(request, 'horarios/admin_panel/asignacion/list.html', {
-        'asignaciones': asignaciones
+@admin_required
+def plan_list_panel(request):
+    carrera_id = request.GET.get('carrera', '')
+    planes = (PlanEstudio.objects.select_related('carrera')
+              .annotate(n_materias=Count('materias', distinct=True),
+                        n_horarios=Count('materias__horario', distinct=True))
+              .order_by('carrera__nombre', 'codigo', 'pk'))
+    if carrera_id.isdigit():
+        planes = planes.filter(carrera_id=carrera_id)
+    return render(request, 'horarios/admin_panel/plan/list.html', {
+        'planes': planes,
+        'carreras': Carrera.objects.all(),
+        'carrera_id_selected': carrera_id,
     })
 
 
-@manager_or_admin_required
-def asignacion_create(request):
-    form = MateriaAsignacionForm(request.POST or None, manager=request.user)
+def _volver_a_planes(plan):
+    return redirect(f"{reverse('plan_list_panel')}?carrera={plan.carrera_id}")
+
+
+@admin_required
+def plan_create(request):
+    inicial = {}
+    if request.GET.get('carrera', '').isdigit():
+        inicial['carrera'] = request.GET['carrera']
+    form = PlanEstudioForm(request.POST or None, initial=inicial)
+    if form.is_valid():
+        plan = form.save()
+        messages.success(request, f'{plan} creado.')
+        return _volver_a_planes(plan)
+    return render(request, 'horarios/admin_panel/plan/form.html', {
+        'form': form, 'titulo': 'Nuevo plan de estudios',
+    })
+
+
+@admin_required
+def plan_edit(request, pk):
+    plan = get_object_or_404(PlanEstudio.objects.select_related('carrera'), pk=pk)
+    form = PlanEstudioForm(request.POST or None, instance=plan)
     if form.is_valid():
         form.save()
-        messages.success(request, 'Asignación creada.')
-        return redirect('asignacion_list')
-    return render(request, 'horarios/admin_panel/asignacion/form.html', {
-        'form': form, 'titulo': 'Nueva Asignación'
+        messages.success(request, f'{plan} actualizado.')
+        return _volver_a_planes(plan)
+    return render(request, 'horarios/admin_panel/plan/form.html', {
+        'form': form, 'titulo': f'Editar {plan}', 'object': plan,
     })
 
 
-@manager_or_admin_required
-def asignacion_delete(request, pk):
-    asignacion = get_object_or_404(MateriaAsignacion, pk=pk)
-    if not is_admin(request.user):
-        perfil = getattr(asignacion.usuario, 'perfil_editor', None)
-        if perfil is None or perfil.creado_por_id != request.user.pk:
-            return HttpResponseForbidden("Solo podés eliminar asignaciones de usuarios que vos creaste.")
+@admin_required
+def plan_delete(request, pk):
+    plan = get_object_or_404(PlanEstudio.objects.select_related('carrera'), pk=pk)
     if request.method == 'POST':
-        asignacion.delete()
-        messages.success(request, 'Asignación eliminada.')
-        return redirect('asignacion_list')
-    return render(request, 'horarios/admin_panel/asignacion/confirm_delete.html', {
-        'object': asignacion
+        carrera_id = plan.carrera_id
+        nombre = str(plan)
+        plan.delete()
+        messages.success(request, f'{nombre} eliminado.')
+        return redirect(f"{reverse('plan_list_panel')}?carrera={carrera_id}")
+    return render(request, 'horarios/admin_panel/plan/confirm_delete.html', {
+        'object': plan,
+        'n_materias': plan.materias.count(),
+        'n_horarios': Horario.objects.filter(materia__plan=plan).count(),
     })
 
 
-# ─── Usuarios editores (admin + manager) ─────────────────────────────────────
+# ─── Usuarios (solo admin) ───────────────────────────────────────────────────
 
-@manager_or_admin_required
+@admin_required
 def usuario_list(request):
-    if is_admin(request.user):
-        usuarios = User.objects.prefetch_related('groups', 'direcciones__carrera').order_by('username')
-    else:
-        # Managers solo ven los usuarios que ellos crearon
-        usuarios = User.objects.filter(
-            perfil_editor__creado_por=request.user
-        ).prefetch_related('groups').order_by('username')
-    return render(request, 'horarios/admin_panel/usuario/list.html', {
-        'usuarios': usuarios,
-    })
+    usuarios = User.objects.prefetch_related('groups', 'direcciones__carrera').order_by('username')
+    return render(request, 'horarios/admin_panel/usuario/list.html', {'usuarios': usuarios})
 
 
-def _materias_por_carrera():
-    """Devuelve lista de (carrera, [materias]) ordenada para el checklist."""
-    from itertools import groupby
-    qs = Materia.objects.select_related('plan__carrera').order_by(
-        'plan__carrera__nombre', 'ano', 'cuatrimestre', 'nombre'
-    )
-    resultado = []
-    for carrera, mats in groupby(qs, key=lambda m: m.carrera):
-        resultado.append((carrera, list(mats)))
-    return resultado
-
-
-def _guardar_asignaciones(usuario, materia_ids):
-    materia_ids = set(materia_ids)
-
-    # Materias que se van a quitar a este usuario
-    quitadas = set(
-        MateriaAsignacion.objects.filter(usuario=usuario)
-        .exclude(materia_id__in=materia_ids)
-        .values_list('materia_id', flat=True)
-    )
-
-    MateriaAsignacion.objects.filter(usuario=usuario).delete()
-
-    if materia_ids:
-        MateriaAsignacion.objects.bulk_create([
-            MateriaAsignacion(usuario=usuario, materia_id=mid)
-            for mid in materia_ids
-        ])
-        # Este usuario pasa a ser docente de las materias asignadas
-        Materia.objects.filter(id__in=materia_ids).update(docente=usuario)
-
-    # Si este usuario era docente de materias que se le quitaron, limpiar el campo
-    Materia.objects.filter(id__in=quitadas, docente=usuario).update(docente=None)
-
-
-@manager_or_admin_required
+@admin_required
 def usuario_create(request):
-    creator_is_admin = is_admin(request.user)
-    form = UsuarioCrearForm(request.POST or None, creator_is_admin=creator_is_admin)
+    form = UsuarioCrearForm(request.POST or None)
     if form.is_valid():
         user = form.save()
-        materia_ids = [int(x) for x in request.POST.getlist('materias')]
-        _guardar_asignaciones(user, materia_ids)
-        PerfilEditor.objects.create(usuario=user, creado_por=request.user)
         messages.success(request, f'Usuario "{user.username}" creado correctamente.')
         return redirect('usuario_list')
     return render(request, 'horarios/admin_panel/usuario/form.html', {
-        'form': form,
-        'titulo': 'Nuevo usuario',
-        'carreras_materias': _materias_por_carrera(),
-        'asignadas_ids': set(int(x) for x in request.POST.getlist('materias')),
+        'form': form, 'titulo': 'Nuevo usuario',
     })
 
 
-@manager_or_admin_required
+@admin_required
 def usuario_edit(request, pk):
     usuario = get_object_or_404(User, pk=pk)
-    if not is_admin(request.user) and is_admin(usuario):
-        return HttpResponseForbidden("No tenés permisos para editar un administrador.")
-    if not is_admin(request.user):
-        perfil = getattr(usuario, 'perfil_editor', None)
-        if perfil is None or perfil.creado_por_id != request.user.pk:
-            return HttpResponseForbidden("Solo podés editar usuarios que vos creaste.")
-    creator_is_admin = is_admin(request.user)
-    form = UsuarioEditarForm(request.POST or None, instance=usuario, creator_is_admin=creator_is_admin)
+    form = UsuarioEditarForm(request.POST or None, instance=usuario)
     if form.is_valid():
         form.save()
-        materia_ids = [int(x) for x in request.POST.getlist('materias')]
-        _guardar_asignaciones(usuario, materia_ids)
         messages.success(request, 'Usuario actualizado.')
         return redirect('usuario_list')
-    # Para el GET, cargar las asignaciones actuales
-    if request.method == 'GET':
-        asignadas_ids = set(
-            MateriaAsignacion.objects.filter(usuario=usuario).values_list('materia_id', flat=True)
-        )
-    else:
-        asignadas_ids = set(int(x) for x in request.POST.getlist('materias'))
     return render(request, 'horarios/admin_panel/usuario/form.html', {
-        'form': form,
-        'titulo': f'Editar usuario: {usuario.username}',
-        'object': usuario,
-        'carreras_materias': _materias_por_carrera(),
-        'asignadas_ids': asignadas_ids,
+        'form': form, 'titulo': f'Editar usuario: {usuario.username}', 'object': usuario,
     })
 
 
-@manager_or_admin_required
+@admin_required
 def usuario_delete(request, pk):
     usuario = get_object_or_404(User, pk=pk)
-    if not is_admin(request.user) and is_admin(usuario):
-        return HttpResponseForbidden("No tenés permisos para eliminar un administrador.")
-    if not is_admin(request.user):
-        perfil = getattr(usuario, 'perfil_editor', None)
-        if perfil is None or perfil.creado_por_id != request.user.pk:
-            return HttpResponseForbidden("Solo podés eliminar usuarios que vos creaste.")
+    if usuario == request.user:
+        messages.error(request, 'No podés eliminar tu propio usuario.')
+        return redirect('usuario_list')
     if request.method == 'POST':
         usuario.delete()
         messages.success(request, 'Usuario eliminado.')
         return redirect('usuario_list')
-    n_asignaciones = MateriaAsignacion.objects.filter(usuario=usuario).count()
     return render(request, 'horarios/admin_panel/usuario/confirm_delete.html', {
-        'object': usuario, 'n_asignaciones': n_asignaciones,
+        'object': usuario,
+        'carreras': [d.carrera for d in usuario.direcciones.select_related('carrera')],
     })
 
 
-# ─── Reportes (admin + manager) ───────────────────────────────────────────────
+# ─── Reportes (solo admin) ────────────────────────────────────────────────────
 
 def _datos_sin_horario(carrera_id=None):
     qs = (Materia.objects.filter(horario__isnull=True).filter(q_materias_en_dictado())
@@ -870,7 +811,18 @@ def _datos_conflictos():
 @admin_required
 def aula_panel_list(request):
     aulas = Aula.objects.annotate(n_bloques=Count('bloques'))
-    return render(request, 'horarios/admin_panel/aula/list.html', {'aulas': aulas})
+    return render(request, 'horarios/admin_panel/aula/list.html', {
+        'aulas': aulas,
+        'n_pendientes': Aula.objects.filter(aprobada=False).count(),
+    })
+
+
+def _sugerencias_aula():
+    """Edificios y plantas existentes, para las sugerencias del formulario de aula."""
+    from .utils import orden_planta
+    edificios = sorted(set(Aula.objects.values_list('ubicacion', flat=True)))
+    plantas = sorted(set(Aula.objects.exclude(planta='').values_list('planta', flat=True)), key=orden_planta)
+    return {'edificios': edificios, 'plantas': plantas}
 
 
 @admin_required
@@ -881,7 +833,7 @@ def aula_panel_create(request):
         messages.success(request, 'Aula creada correctamente.')
         return redirect('aula_panel_list')
     return render(request, 'horarios/admin_panel/aula/form.html', {
-        'form': form, 'titulo': 'Nueva aula',
+        'form': form, 'titulo': 'Nueva aula', **_sugerencias_aula(),
     })
 
 
@@ -892,10 +844,60 @@ def aula_panel_edit(request, pk):
     if form.is_valid():
         form.save()
         messages.success(request, 'Aula actualizada.')
-        return redirect('aula_panel_list')
+        return redirect('aula_pendiente_list' if not aula.aprobada else 'aula_panel_list')
     return render(request, 'horarios/admin_panel/aula/form.html', {
-        'form': form, 'titulo': f'Editar: {aula}', 'object': aula,
+        'form': form, 'titulo': f'Editar: {aula}', 'object': aula, **_sugerencias_aula(),
     })
+
+
+# ─── Aulas propuestas por directores/editores (solo admin) ──────────────────
+
+@admin_required
+def aula_pendiente_list(request):
+    pendientes = list(
+        Aula.objects.filter(aprobada=False).select_related('creada_por')
+        .annotate(n_bloques=Count('bloques')).order_by('creada_el', 'pk')
+    )
+    for aula in pendientes:
+        bloques = (HorarioBloque.objects.filter(aula=aula)
+                   .select_related('horario__materia__plan__carrera').order_by('dia_semana', 'hora_inicio'))
+        aula.usos = [
+            f"{b.horario.materia.nombre} ({b.horario.materia.carrera.codigo}) – "
+            f"{b.get_dia_semana_display()} {b.hora_inicio:%H:%M}–{b.hora_fin:%H:%M}"
+            for b in bloques
+        ]
+    return render(request, 'horarios/admin_panel/aula/pendientes.html', {
+        'pendientes': pendientes,
+        'aprobadas': Aula.objects.filter(aprobada=True),
+    })
+
+
+@admin_required
+def aula_aceptar(request, pk):
+    aula = get_object_or_404(Aula, pk=pk, aprobada=False)
+    if request.method == 'POST':
+        aula.aprobada = True
+        aula.save(update_fields=['aprobada'])
+        messages.success(request, f'Aula "{aula}" aceptada.')
+    return redirect('aula_pendiente_list')
+
+
+@admin_required
+def aula_vincular(request, pk):
+    """Pasa los horarios del aula propuesta a un aula existente y borra la propuesta."""
+    aula = get_object_or_404(Aula, pk=pk, aprobada=False)
+    if request.method == 'POST':
+        destino = Aula.objects.filter(pk=_entero(request.POST.get('destino'), 0), aprobada=True).first()
+        if destino is None:
+            messages.error(request, 'Elegí el aula existente con la que vincularla.')
+        else:
+            with transaction.atomic():
+                n = HorarioBloque.objects.filter(aula=aula).update(aula=destino)
+                propuesta = str(aula)
+                aula.delete()
+            messages.success(request, f'"{propuesta}" se vinculó con "{destino}" '
+                                      f'({n} bloque{"s" if n != 1 else ""} actualizado{"s" if n != 1 else ""}).')
+    return redirect('aula_pendiente_list')
 
 
 @admin_required
@@ -910,7 +912,7 @@ def aula_panel_delete(request, pk):
     })
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_index(request):
     return render(request, 'horarios/reportes/index.html', {
         'is_admin_user': is_admin(request.user),
@@ -918,7 +920,7 @@ def reporte_index(request):
     })
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_sin_horario(request):
     carrera_id = request.GET.get('carrera')
     carreras   = Carrera.objects.all()
@@ -931,7 +933,7 @@ def reporte_sin_horario(request):
     })
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_sin_horario_excel(request):
     import openpyxl
     from django.http import HttpResponse
@@ -959,7 +961,7 @@ def reporte_sin_horario_excel(request):
     return response
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_sin_horario_pdf(request):
     from django.template.loader import render_to_string
     from xhtml2pdf import pisa
@@ -973,13 +975,13 @@ def reporte_sin_horario_pdf(request):
     return response
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_aulas(request):
     aulas = _datos_aulas()
     return render(request, 'horarios/reportes/aulas.html', {'aulas': aulas})
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_aulas_excel(request):
     import openpyxl
     from django.http import HttpResponse
@@ -1010,7 +1012,7 @@ def reporte_aulas_excel(request):
     return response
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_aulas_pdf(request):
     from django.template.loader import render_to_string
     from xhtml2pdf import pisa
@@ -1023,7 +1025,7 @@ def reporte_aulas_pdf(request):
     return response
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_conflictos(request):
     conflictos = _datos_conflictos()
     return render(request, 'horarios/reportes/conflictos.html', {
@@ -1032,7 +1034,7 @@ def reporte_conflictos(request):
     })
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_conflictos_excel(request):
     import openpyxl
     from django.http import HttpResponse
@@ -1058,7 +1060,7 @@ def reporte_conflictos_excel(request):
     return response
 
 
-@manager_or_admin_required
+@admin_required
 def reporte_conflictos_pdf(request):
     from django.template.loader import render_to_string
     from xhtml2pdf import pisa

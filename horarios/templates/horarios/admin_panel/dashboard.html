@@ -5,6 +5,14 @@
 <h1 class="h2 mb-4"><i class="bi bi-speedometer2"></i> Panel de gestión</h1>
 
 {% if is_admin_user %}
+  {% if n_aulas_pendientes %}
+    <div class="alert alert-warning d-flex justify-content-between align-items-center">
+      <span><i class="bi bi-inbox"></i>
+        Hay <strong>{{ n_aulas_pendientes }} aula{{ n_aulas_pendientes|pluralize }} nueva{{ n_aulas_pendientes|pluralize }}</strong>
+        propuesta{{ n_aulas_pendientes|pluralize }} al cargar horarios, para aceptar o vincular con una existente.</span>
+      <a href="{% url 'aula_pendiente_list' %}" class="btn btn-sm btn-warning">Revisar</a>
+    </div>
+  {% endif %}
   <div class="row g-4 mb-5">
     <div class="col-md-3">
       <div class="card text-bg-primary shadow-sm">
@@ -67,7 +75,6 @@
         </div>
         <div class="card-footer bg-transparent border-0 d-flex gap-1">
           <a href="{% url 'usuario_list' %}" class="btn btn-sm btn-light flex-fill">Usuarios</a>
-          <a href="{% url 'asignacion_list' %}" class="btn btn-sm btn-light flex-fill">Asignaciones</a>
         </div>
       </div>
     </div>
@@ -80,6 +87,15 @@
         <div class="card-body d-flex gap-2">
           <a href="{% url 'carrera_list_panel' %}" class="btn btn-outline-primary btn-sm">Ver todas</a>
           <a href="{% url 'carrera_create' %}" class="btn btn-primary btn-sm">+ Nueva</a>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card shadow-sm">
+        <div class="card-header"><i class="bi bi-journals"></i> Planes de estudios <span class="badge bg-secondary">{{ total_planes }}</span></div>
+        <div class="card-body d-flex gap-2">
+          <a href="{% url 'plan_list_panel' %}" class="btn btn-outline-primary btn-sm">Ver todos</a>
+          <a href="{% url 'plan_create' %}" class="btn btn-primary btn-sm">+ Nuevo</a>
         </div>
       </div>
     </div>
@@ -119,72 +135,6 @@
     </div>
   </div>
 
-{% elif is_manager_user %}
-  <!-- Manager: gestión de usuarios y asignaciones -->
-  <div class="row g-4 mb-5">
-    <div class="col-md-4">
-      <div class="card text-bg-warning shadow-sm">
-        <div class="card-body">
-          <div class="d-flex justify-content-between align-items-center">
-            <div>
-              <div class="fs-1 fw-bold">{{ total_editores }}</div>
-              <div>Editores</div>
-            </div>
-            <i class="bi bi-people fs-1 opacity-50"></i>
-          </div>
-        </div>
-        <div class="card-footer bg-transparent border-0">
-          <a href="{% url 'usuario_list' %}" class="btn btn-sm btn-light w-100">Gestionar</a>
-        </div>
-      </div>
-    </div>
-    <div class="col-md-4">
-      <div class="card text-bg-primary shadow-sm">
-        <div class="card-body">
-          <div class="d-flex justify-content-between align-items-center">
-            <div>
-              <div class="fs-1 fw-bold">{{ total_asignaciones }}</div>
-              <div>Asignaciones</div>
-            </div>
-            <i class="bi bi-bookmark fs-1 opacity-50"></i>
-          </div>
-        </div>
-        <div class="card-footer bg-transparent border-0">
-          <a href="{% url 'asignacion_list' %}" class="btn btn-sm btn-light w-100">Gestionar</a>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="row g-3">
-    <div class="col-md-6">
-      <div class="card shadow-sm">
-        <div class="card-header"><i class="bi bi-person-plus"></i> Usuarios editores</div>
-        <div class="card-body d-flex gap-2">
-          <a href="{% url 'usuario_list' %}" class="btn btn-outline-warning btn-sm">Ver todos</a>
-          <a href="{% url 'usuario_create' %}" class="btn btn-warning btn-sm">+ Nuevo</a>
-        </div>
-      </div>
-    </div>
-    <div class="col-md-6">
-      <div class="card shadow-sm">
-        <div class="card-header"><i class="bi bi-bookmark-plus"></i> Asignaciones de materias</div>
-        <div class="card-body d-flex gap-2">
-          <a href="{% url 'asignacion_list' %}" class="btn btn-outline-primary btn-sm">Ver todas</a>
-          <a href="{% url 'asignacion_create' %}" class="btn btn-primary btn-sm">+ Nueva</a>
-        </div>
-      </div>
-    </div>
-    <div class="col-md-12 mt-2">
-      <div class="card shadow-sm">
-        <div class="card-header"><i class="bi bi-bar-chart"></i> Reportes</div>
-        <div class="card-body d-flex gap-2">
-          <a href="{% url 'reporte_index' %}" class="btn btn-outline-info btn-sm">Ver reportes</a>
-        </div>
-      </div>
-    </div>
-  </div>
-
 {% elif is_director_user %}
   <!-- Director: todas las materias de sus carreras -->
   <div class="alert alert-info mb-4">
@@ -215,6 +165,19 @@
                 <div class="small text-muted">Sin horario</div>
               </div>
             </div>
+            <div class="small text-muted text-center mt-2">Materias de los años que se están dictando.</div>
+            {% if c.planes_info %}
+              <ul class="list-unstyled small mt-3 mb-0 border-top pt-2">
+                {% for p in c.planes_info %}
+                  <li class="d-flex justify-content-between">
+                    <span><i class="bi bi-journal-bookmark"></i> {{ p.nombre }}{% if p.por_defecto and c.planes_info|length > 1 %} <span class="badge bg-light text-primary border">por defecto</span>{% endif %}</span>
+                    <span class="text-muted">
+                      {% if p.anos %}dicta {% for a in p.anos %}{{ a }}°{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}no dicta ningún año{% endif %}
+                    </span>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
           </div>
           <div class="card-footer bg-transparent d-flex gap-2">
             <a href="{% url 'horario_materia_list' %}?carrera={{ c.pk }}" class="btn btn-primary btn-sm flex-fill">
@@ -235,60 +198,5 @@
     {% endfor %}
   </div>
 
-{% else %}
-  <!-- Editor: solo sus materias asignadas -->
-  <div class="alert alert-info mb-4">
-    <i class="bi bi-info-circle"></i>
-    Tenés <strong>{{ asignaciones.count }}</strong> materia{{ asignaciones.count|pluralize }} asignada{{ asignaciones.count|pluralize }}
-    y <strong>{{ total_horarios }}</strong> horario{{ total_horarios|pluralize }} cargado{{ total_horarios|pluralize }}.
-  </div>
-
-  <div class="mb-3">
-    <h2 class="h4 mb-0">Mis materias asignadas</h2>
-  </div>
-
-  {% if asignaciones %}
-    <div class="table-responsive">
-      <table class="table table-hover table-striped">
-        <thead class="table-dark">
-          <tr>
-            <th>Materia</th>
-            <th>Carrera</th>
-            <th>Año</th>
-            <th>Cuatrimestre</th>
-            <th>Estado</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for asig in asignaciones %}
-            <tr>
-              <td class="fw-semibold">{{ asig.materia.nombre }}</td>
-              <td>{{ asig.materia.carrera.nombre }}</td>
-              <td>{{ asig.materia.ano }}°</td>
-              <td>{{ asig.materia.get_cuatrimestre_display }}</td>
-              <td>
-                {% if asig.materia.horario %}
-                  <span class="badge bg-success">Con horario</span>
-                {% else %}
-                  <span class="badge bg-secondary">Sin horario</span>
-                {% endif %}
-              </td>
-              <td>
-                <a href="{% url 'horario_editar' asig.materia.pk %}"
-                   class="btn btn-sm btn-outline-primary">
-                  <i class="bi bi-pencil"></i> Editar
-                </a>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
-    <div class="alert alert-warning">
-      No tenés materias asignadas. Contactá al administrador.
-    </div>
-  {% endif %}
 {% endif %}
 {% endblock %}

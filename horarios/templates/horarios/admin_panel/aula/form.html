@@ -27,6 +27,9 @@
           {% endif %}
         </div>
       {% endfor %}
+      <datalist id="edificios-existentes">{% for e in edificios %}<option value="{{ e }}">{% endfor %}</datalist>
+      <datalist id="plantas-existentes">{% for p in plantas %}<option value="{{ p }}">{% endfor %}</datalist>
+      <p class="small text-muted">Edificio y planta: elegí uno de la lista o escribí uno nuevo.</p>
       <div class="d-flex gap-2 mt-4">
         <button type="submit" class="btn btn-success">
           <i class="bi bi-check-lg"></i> Guardar

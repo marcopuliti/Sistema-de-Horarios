@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.db.models import Count
 
 from .models import (
-    Aula, Carrera, DirectorCarrera, Horario, HorarioBloque, Materia, MateriaAsignacion, PerfilEditor,
+    Aula, Carrera, DirectorCarrera, Horario, HorarioBloque, Materia,
     PlanEstudio,
 )
 
@@ -25,14 +25,6 @@ class HorarioBloqueInline(admin.TabularInline):
     extra = 1
     fields = ('dia_semana', 'hora_inicio', 'hora_fin', 'aula')
     autocomplete_fields = ('aula',)
-
-
-class AsignacionPorMateriaInline(admin.TabularInline):
-    model = MateriaAsignacion
-    extra = 1
-    fields = ('usuario',)
-    raw_id_fields = ('usuario',)
-    verbose_name_plural = 'Editores asignados'
 
 
 class DirectorPorCarreraInline(admin.TabularInline):
@@ -59,29 +51,12 @@ class PlanPorCarreraInline(admin.TabularInline):
         return getattr(obj, '_n_materias', 0) if obj.pk else '—'
 
 
-class PerfilEditorInline(admin.StackedInline):
-    model = PerfilEditor
-    fk_name = 'usuario'
-    can_delete = False
-    fields = ('creado_por',)
-    raw_id_fields = ('creado_por',)
-    verbose_name_plural = 'Perfil de editor'
-
-
 class DirectorPorUsuarioInline(admin.TabularInline):
     model = DirectorCarrera
     extra = 0
     fields = ('carrera',)
     autocomplete_fields = ('carrera',)
     verbose_name_plural = 'Carreras que dirige (requiere el grupo "director")'
-
-
-class AsignacionPorUsuarioInline(admin.TabularInline):
-    model = MateriaAsignacion
-    extra = 0
-    fields = ('materia',)
-    autocomplete_fields = ('materia',)
-    verbose_name_plural = 'Materias asignadas'
 
 
 # ─── Usuarios ─────────────────────────────────────────────────────────────────
@@ -91,16 +66,15 @@ admin.site.unregister(User)
 
 @admin.register(User)
 class UsuarioAdmin(BaseUserAdmin):
-    list_display = ('username', 'get_nombre', 'email', 'get_roles', 'n_materias', 'n_carreras', 'is_active', 'last_login')
+    list_display = ('username', 'get_nombre', 'email', 'get_roles', 'n_carreras', 'is_active', 'last_login')
     list_filter = ('groups', 'is_active', 'is_superuser')
-    inlines = [PerfilEditorInline, DirectorPorUsuarioInline, AsignacionPorUsuarioInline]
+    inlines = [DirectorPorUsuarioInline]
 
     def get_queryset(self, request):
         return (
             super().get_queryset(request)
             .prefetch_related('groups')
             .annotate(
-                _n_materias=Count('asignaciones', distinct=True),
                 _n_carreras=Count('direcciones', distinct=True),
             )
         )
@@ -119,10 +93,6 @@ class UsuarioAdmin(BaseUserAdmin):
         if obj.is_superuser:
             roles.insert(0, 'superuser')
         return ', '.join(roles) or '—'
-
-    @admin.display(description='Materias', ordering='_n_materias')
-    def n_materias(self, obj):
-        return obj._n_materias
 
     @admin.display(description='Carreras dirigidas', ordering='_n_carreras')
     def n_carreras(self, obj):
@@ -250,7 +220,6 @@ class MateriaAdmin(admin.ModelAdmin):
     ordering = ('plan__carrera__nombre', 'ano', 'cuatrimestre', 'nombre')
     autocomplete_fields = ('plan',)
     raw_id_fields = ('docente',)
-    inlines = [AsignacionPorMateriaInline]
 
     @admin.display(description='Docente', ordering='docente__last_name')
     def get_docente(self, obj):
@@ -271,10 +240,13 @@ class MateriaAdmin(admin.ModelAdmin):
 
 @admin.register(Aula)
 class AulaAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'ubicacion', 'planta', 'nombre', 'bloques_count')
-    list_filter = ('ubicacion', 'planta')
-    search_fields = ('nombre',)
+    list_display = ('__str__', 'ubicacion', 'planta', 'nombre', 'aprobada', 'creada_por', 'bloques_count')
+    list_filter = ('aprobada', 'ubicacion', 'planta')
+    list_select_related = ('creada_por',)
+    search_fields = ('nombre', 'ubicacion', 'planta')
     ordering = ('ubicacion', 'planta', 'nombre')
+    raw_id_fields = ('creada_por',)
+    actions = ['aceptar_aulas']
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(_n_bloques=Count('bloques'))
@@ -282,6 +254,11 @@ class AulaAdmin(admin.ModelAdmin):
     @admin.display(description='Usos', ordering='_n_bloques')
     def bloques_count(self, obj):
         return obj._n_bloques
+
+    @admin.action(description='Aceptar las aulas seleccionadas')
+    def aceptar_aulas(self, request, queryset):
+        n = queryset.filter(aprobada=False).update(aprobada=True)
+        self.message_user(request, f'{n} aula(s) aceptada(s). Para vincular una con otra existente usá /panel/aulas/pendientes/.')
 
 
 @admin.register(Horario)
@@ -317,28 +294,6 @@ class HorarioAdmin(admin.ModelAdmin):
 
 # ─── Permisos ─────────────────────────────────────────────────────────────────
 
-@admin.register(MateriaAsignacion)
-class MateriaAsignacionAdmin(admin.ModelAdmin):
-    list_display = ('usuario', 'materia', 'get_carrera', 'get_ano', 'get_cuatrimestre')
-    list_filter = ('materia__plan__carrera', 'materia__ano', 'materia__cuatrimestre')
-    list_select_related = ('usuario', 'materia__plan__carrera')
-    search_fields = ('usuario__username', 'usuario__first_name', 'usuario__last_name', 'materia__nombre')
-    raw_id_fields = ('usuario',)
-    autocomplete_fields = ('materia',)
-
-    @admin.display(description='Carrera', ordering='materia__plan__carrera__nombre')
-    def get_carrera(self, obj):
-        return obj.materia.carrera.nombre
-
-    @admin.display(description='Año', ordering='materia__ano')
-    def get_ano(self, obj):
-        return f"{obj.materia.ano}° año"
-
-    @admin.display(description='Cuatrimestre', ordering='materia__cuatrimestre')
-    def get_cuatrimestre(self, obj):
-        return obj.materia.get_cuatrimestre_display()
-
-
 @admin.register(DirectorCarrera)
 class DirectorCarreraAdmin(admin.ModelAdmin):
     list_display = ('usuario', 'get_nombre', 'carrera', 'en_grupo_director')
@@ -360,11 +315,3 @@ class DirectorCarreraAdmin(admin.ModelAdmin):
     def en_grupo_director(self, obj):
         # Sin el grupo, el vínculo no da permisos (ver decorators.puede_editar_materia)
         return any(g.name == 'director' for g in obj.usuario.groups.all())
-
-
-@admin.register(PerfilEditor)
-class PerfilEditorAdmin(admin.ModelAdmin):
-    list_display = ('usuario', 'creado_por')
-    list_select_related = ('usuario', 'creado_por')
-    search_fields = ('usuario__username', 'usuario__email', 'creado_por__username')
-    raw_id_fields = ('usuario', 'creado_por')

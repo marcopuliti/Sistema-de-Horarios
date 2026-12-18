@@ -12,8 +12,9 @@
       <strong>{{ object.username }}</strong>
       {% if object.get_full_name %}· {{ object.get_full_name }}{% endif %}<br>
       <span class="text-muted small">
-        {{ n_asignaciones }} materia{{ n_asignaciones|pluralize }} asignada{{ n_asignaciones|pluralize }}
-        {% if n_asignaciones %}(se eliminarán también){% endif %}
+        {% if carreras %}Director/a de: {% for c in carreras %}{{ c.nombre }}{% if not forloop.last %}, {% endif %}{% endfor %}.
+        Las carreras quedan sin este director; sus horarios no se borran.
+        {% else %}No tiene carreras asignadas.{% endif %}
       </span>
     </div>
     <form method="post">

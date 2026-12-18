@@ -2,7 +2,7 @@ from django import forms
 from django.forms import inlineformset_factory
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.models import User
-from .models import Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula, DirectorCarrera, PlanEstudio
+from .models import Carrera, Materia, Horario, HorarioBloque, Aula, DirectorCarrera, PlanEstudio
 
 
 BS_INPUT = {'class': 'form-control'}
@@ -12,12 +12,70 @@ BS_SELECT = {'class': 'form-select'}
 class CarreraForm(forms.ModelForm):
     class Meta:
         model = Carrera
-        fields = ['nombre', 'codigo', 'duracion_anos']
+        fields = ['nombre', 'codigo', 'duracion_anos', 'plan_por_defecto']
         widgets = {
             'nombre': forms.TextInput(attrs=BS_INPUT),
             'codigo': forms.TextInput(attrs=BS_INPUT),
             'duracion_anos': forms.Select(attrs=BS_SELECT),
+            'plan_por_defecto': forms.Select(attrs=BS_SELECT),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.pk:
+            # Carrera nueva: todavía no tiene planes (se le crea uno al guardar)
+            del self.fields['plan_por_defecto']
+            return
+        campo = self.fields['plan_por_defecto']
+        campo.queryset = self.instance.planes.order_by('codigo', 'pk')
+        campo.label_from_instance = lambda plan: plan.nombre_corto
+        campo.empty_label = '— El más antiguo —'
+
+
+ANOS_DICTADO = [f'dicta_ano_{a}' for a in range(1, 6)]
+
+
+class PlanEstudioForm(forms.ModelForm):
+    es_por_defecto = forms.BooleanField(
+        required=False,
+        label='Plan por defecto de la carrera',
+        help_text='Es el que se muestra primero en la página pública de la carrera.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+    )
+
+    class Meta:
+        model = PlanEstudio
+        fields = ['carrera', 'codigo'] + ANOS_DICTADO
+        widgets = {
+            'carrera': forms.Select(attrs=BS_SELECT),
+            'codigo': forms.TextInput(attrs={**BS_INPUT, 'placeholder': 'p. ej. 13/08'}),
+            **{campo: forms.CheckboxInput(attrs={'class': 'form-check-input'}) for campo in ANOS_DICTADO},
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            # Un plan con materias no se cambia de carrera
+            self.fields['carrera'].disabled = True
+            self.fields['es_por_defecto'].initial = self.instance.es_por_defecto
+
+    def clean_codigo(self):
+        codigo = (self.cleaned_data.get('codigo') or '').strip()
+        carrera = self.cleaned_data.get('carrera') or (self.instance.carrera if self.instance.pk else None)
+        if codigo and carrera and PlanEstudio.objects.filter(carrera=carrera, codigo=codigo)                 .exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError(f'{carrera.nombre} ya tiene un plan con el código {codigo}.')
+        return codigo
+
+    def save(self, commit=True):
+        plan = super().save(commit=commit)
+        if commit:
+            carrera = plan.carrera
+            if self.cleaned_data.get('es_por_defecto'):
+                carrera.plan_por_defecto = plan
+            elif carrera.plan_por_defecto_id == plan.pk:
+                carrera.plan_por_defecto = None  # vuelve a mostrarse el más antiguo
+            carrera.save(update_fields=['plan_por_defecto'])
+        return plan
 
 
 class MateriaForm(forms.ModelForm):
@@ -35,13 +93,9 @@ class MateriaForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        from django.contrib.auth.models import Group
-        try:
-            editor_group = Group.objects.get(name='editor')
-            qs = User.objects.filter(groups=editor_group).order_by('last_name', 'first_name', 'username')
-        except Group.DoesNotExist:
-            qs = User.objects.none()
-        self.fields['docente'].queryset = qs
+        # El docente es informativo (se muestra en los horarios)
+        self.fields['docente'].queryset = User.objects.filter(is_active=True).order_by(
+            'last_name', 'first_name', 'username')
         self.fields['docente'].empty_label = '— Sin docente —'
         self.fields['plan'].queryset = PlanEstudio.objects.select_related('carrera').order_by(
             'carrera__nombre', 'codigo', 'pk'
@@ -63,22 +117,86 @@ class AulaForm(forms.ModelForm):
         model = Aula
         fields = ['ubicacion', 'planta', 'nombre']
         widgets = {
-            'ubicacion': forms.Select(attrs=BS_SELECT),
-            'planta':    forms.Select(attrs=BS_SELECT),
+            # Texto libre con sugerencias (datalist en la plantilla)
+            'ubicacion': forms.TextInput(attrs={**BS_INPUT, 'list': 'edificios-existentes', 'autocomplete': 'off'}),
+            'planta':    forms.TextInput(attrs={**BS_INPUT, 'list': 'plantas-existentes', 'autocomplete': 'off',
+                                                'placeholder': 'p. ej. Planta baja, 1° Piso'}),
             'nombre':    forms.TextInput(attrs=BS_INPUT),
         }
 
 
+NUEVO = '__nuevo__'      # opción "otro…" de los desplegables de edificio, planta y aula
+SIN_PLANTA = '__vacia__'  # aulas sin planta
+
+
 class HorarioBloqueForm(forms.ModelForm):
+    """Día, horario y aula de un bloque. El aula se elige en tres pasos (edificio → planta → aula)
+    y en cada paso se puede escribir uno nuevo. Un aula nueva se crea al guardar: si la propone
+    alguien que no es admin, queda pendiente de aprobación (ver Aula.buscar_o_proponer)."""
+
+    edificio       = forms.CharField(required=False)
+    edificio_nuevo = forms.CharField(required=False, max_length=100)
+    planta         = forms.CharField(required=False)
+    planta_nueva   = forms.CharField(required=False, max_length=50)
+    aula_elegida   = forms.CharField(required=False)
+    aula_nueva     = forms.CharField(required=False, max_length=100)
+
     class Meta:
         model = HorarioBloque
-        fields = ['dia_semana', 'hora_inicio', 'hora_fin', 'aula']
+        fields = ['dia_semana', 'hora_inicio', 'hora_fin']
         widgets = {
             'dia_semana':  forms.Select(attrs=BS_SELECT),
             'hora_inicio': forms.TimeInput(attrs={**BS_INPUT, 'type': 'time'}),
             'hora_fin':    forms.TimeInput(attrs={**BS_INPUT, 'type': 'time'}),
-            'aula':        forms.Select(attrs=BS_SELECT),
         }
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.usuario = usuario
+        self._aula = None
+        self._aula_a_proponer = None
+        aula = self.instance.aula if self.instance.pk else None
+        if aula is not None:
+            self.fields['edificio'].initial = aula.ubicacion
+            self.fields['planta'].initial = aula.planta or SIN_PLANTA
+            self.fields['aula_elegida'].initial = str(aula.pk)
+
+    def clean(self):
+        cleaned = super().clean()
+        elegida = cleaned.get('aula_elegida') or ''
+        if elegida == NUEVO:
+            edificio = cleaned.get('edificio') or ''
+            if edificio == NUEVO:
+                edificio = cleaned.get('edificio_nuevo') or ''
+            planta = cleaned.get('planta') or ''
+            if planta == NUEVO:
+                planta = cleaned.get('planta_nueva') or ''
+                if not planta.strip():
+                    self.add_error('planta_nueva', 'Escribí la planta nueva.')
+            elif planta == SIN_PLANTA:
+                planta = ''
+            nombre = cleaned.get('aula_nueva') or ''
+            if not edificio.strip():
+                self.add_error('edificio_nuevo', 'Elegí o escribí el edificio.')
+            if not nombre.strip():
+                self.add_error('aula_nueva', 'Escribí el nombre del aula nueva.')
+            self._aula_a_proponer = (edificio, planta, nombre)
+        elif elegida:
+            try:
+                self._aula = Aula.objects.get(pk=int(elegida))
+            except (ValueError, Aula.DoesNotExist):
+                self.add_error('aula_elegida', 'El aula elegida no existe.')
+        return cleaned
+
+    def save(self, commit=True):
+        bloque = super().save(commit=False)
+        if self._aula_a_proponer:
+            bloque.aula = Aula.buscar_o_proponer(*self._aula_a_proponer, usuario=self.usuario)
+        else:
+            bloque.aula = self._aula
+        if commit:
+            bloque.save()
+        return bloque
 
 
 HorarioBloqueFormSet = inlineformset_factory(
@@ -92,88 +210,20 @@ HorarioBloqueFormSet = inlineformset_factory(
 )
 
 
-class MateriaAsignacionForm(forms.ModelForm):
-    class Meta:
-        model = MateriaAsignacion
-        fields = ['usuario', 'materia']
-        widgets = {
-            'usuario': forms.Select(attrs=BS_SELECT),
-            'materia': forms.Select(attrs=BS_SELECT),
-        }
-
-    def __init__(self, *args, manager=None, **kwargs):
-        super().__init__(*args, **kwargs)
-        if manager is not None and not manager.is_superuser:
-            from django.contrib.auth.models import Group
-            try:
-                admin_group = Group.objects.get(name='admin')
-                if not manager.groups.filter(pk=admin_group.pk).exists():
-                    # Es manager: solo muestra sus usuarios
-                    self.fields['usuario'].queryset = User.objects.filter(
-                        perfil_editor__creado_por=manager
-                    ).order_by('username')
-            except Group.DoesNotExist:
-                pass
+ROL_CHOICES = [('director', 'Director de carrera'), ('admin', 'Administrador')]
 
 
-ROL_CHOICES_ADMIN   = [('editor', 'Editor'), ('director', 'Director de carrera'), ('manager', 'Manager')]
-ROL_CHOICES_MANAGER = [('editor', 'Editor')]
+class _UsuarioBaseForm(forms.ModelForm):
+    """Datos, rol y carreras asignadas. Un director edita los horarios de todas las materias
+    de las carreras que se le asignan (DirectorCarrera)."""
 
-
-class _CarrerasDirigidasMixin:
-    """Agrega 'Carreras que dirige' (solo cuando crea/edita un admin) y lo sincroniza
-    con DirectorCarrera al guardar."""
-
-    def _configurar_carreras(self, creator_is_admin):
-        if not creator_is_admin:
-            return
-        self.fields['carreras_dirigidas'] = forms.ModelMultipleChoiceField(
-            queryset=Carrera.objects.all(),
-            required=False,
-            label='Carreras que dirige',
-            widget=forms.SelectMultiple(attrs={**BS_SELECT, 'size': 8}),
-            help_text='Solo para directores de carrera. Ctrl+clic para elegir más de una.',
-        )
-        if self.instance and self.instance.pk:
-            self.fields['carreras_dirigidas'].initial = list(
-                Carrera.objects.filter(directores__usuario=self.instance).values_list('pk', flat=True)
-            )
-
-    def clean(self):
-        cleaned = super().clean()
-        if (
-            'carreras_dirigidas' in self.fields
-            and cleaned.get('rol') == 'director'
-            and not cleaned.get('carreras_dirigidas')
-        ):
-            self.add_error('carreras_dirigidas', 'Elegí al menos una carrera para el director.')
-        return cleaned
-
-    def _guardar_carreras(self, user):
-        if self.cleaned_data.get('rol') != 'director':
-            DirectorCarrera.objects.filter(usuario=user).delete()
-            return
-        if 'carreras_dirigidas' not in self.fields:
-            return
-        carreras = list(self.cleaned_data['carreras_dirigidas'])
-        DirectorCarrera.objects.filter(usuario=user).exclude(carrera__in=carreras).delete()
-        for carrera in carreras:
-            DirectorCarrera.objects.get_or_create(usuario=user, carrera=carrera)
-
-
-class UsuarioCrearForm(_CarrerasDirigidasMixin, forms.ModelForm):
-    password1 = forms.CharField(
-        label='Contraseña',
-        widget=forms.PasswordInput(attrs=BS_INPUT),
-    )
-    password2 = forms.CharField(
-        label='Confirmar contraseña',
-        widget=forms.PasswordInput(attrs=BS_INPUT),
-    )
-    rol = forms.ChoiceField(
-        label='Rol',
-        choices=ROL_CHOICES_ADMIN,
-        widget=forms.Select(attrs=BS_SELECT),
+    rol = forms.ChoiceField(label='Rol', choices=ROL_CHOICES, widget=forms.Select(attrs=BS_SELECT))
+    carreras = forms.ModelMultipleChoiceField(
+        queryset=Carrera.objects.all(),
+        required=False,
+        label='Carreras asignadas',
+        widget=forms.CheckboxSelectMultiple(attrs={'class': 'form-check-input'}),
+        help_text='El director puede cargar y modificar los horarios de todas las materias de estas carreras.',
     )
 
     class Meta:
@@ -186,12 +236,35 @@ class UsuarioCrearForm(_CarrerasDirigidasMixin, forms.ModelForm):
             'email':      forms.EmailInput(attrs=BS_INPUT),
         }
 
-    def __init__(self, *args, creator_is_admin=True, **kwargs):
+    def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if not creator_is_admin:
-            self.fields['rol'].choices = ROL_CHOICES_MANAGER
-            self.fields['rol'].initial = 'editor'
-        self._configurar_carreras(creator_is_admin)
+        if self.instance and self.instance.pk:
+            es_admin = self.instance.is_superuser or self.instance.groups.filter(name='admin').exists()
+            self.fields['rol'].initial = 'admin' if es_admin else 'director'
+            self.fields['carreras'].initial = list(
+                Carrera.objects.filter(directores__usuario=self.instance).values_list('pk', flat=True)
+            )
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('rol') == 'director' and not cleaned.get('carreras'):
+            self.add_error('carreras', 'Elegí al menos una carrera para el director.')
+        return cleaned
+
+    def _guardar_rol_y_carreras(self, user):
+        from django.contrib.auth.models import Group
+        user.groups.set([Group.objects.get(name=self.cleaned_data['rol'])])
+        carreras = list(self.cleaned_data['carreras']) if self.cleaned_data['rol'] == 'director' else []
+        DirectorCarrera.objects.filter(usuario=user).exclude(carrera__in=carreras).delete()
+        for carrera in carreras:
+            DirectorCarrera.objects.get_or_create(usuario=user, carrera=carrera)
+
+
+class UsuarioCrearForm(_UsuarioBaseForm):
+    password1 = forms.CharField(label='Contraseña', widget=forms.PasswordInput(attrs=BS_INPUT))
+    password2 = forms.CharField(label='Confirmar contraseña', widget=forms.PasswordInput(attrs=BS_INPUT))
+
+    field_order = ['username', 'first_name', 'last_name', 'email', 'password1', 'password2', 'rol', 'carreras']
 
     def clean_password2(self):
         p1 = self.cleaned_data.get('password1')
@@ -205,49 +278,19 @@ class UsuarioCrearForm(_CarrerasDirigidasMixin, forms.ModelForm):
         user.set_password(self.cleaned_data['password1'])
         if commit:
             user.save()
-            from django.contrib.auth.models import Group
-            user.groups.add(Group.objects.get(name=self.cleaned_data['rol']))
-            self._guardar_carreras(user)
+            self._guardar_rol_y_carreras(user)
         return user
 
 
-class UsuarioEditarForm(_CarrerasDirigidasMixin, forms.ModelForm):
+class UsuarioEditarForm(_UsuarioBaseForm):
     password_nueva = forms.CharField(
         label='Nueva contraseña',
         required=False,
         widget=forms.PasswordInput(attrs=BS_INPUT),
         help_text='Dejá en blanco para no cambiarla.',
     )
-    rol = forms.ChoiceField(
-        label='Rol',
-        choices=ROL_CHOICES_ADMIN,
-        widget=forms.Select(attrs=BS_SELECT),
-    )
 
-    class Meta:
-        model = User
-        fields = ['username', 'first_name', 'last_name', 'email']
-        widgets = {
-            'username':   forms.TextInput(attrs=BS_INPUT),
-            'first_name': forms.TextInput(attrs=BS_INPUT),
-            'last_name':  forms.TextInput(attrs=BS_INPUT),
-            'email':      forms.EmailInput(attrs=BS_INPUT),
-        }
-
-    def __init__(self, *args, creator_is_admin=True, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not creator_is_admin:
-            self.fields['rol'].choices = ROL_CHOICES_MANAGER
-        # Pre-seleccionar el rol actual del usuario
-        if self.instance and self.instance.pk:
-            grupos = list(self.instance.groups.values_list('name', flat=True))
-            if 'manager' in grupos:
-                self.fields['rol'].initial = 'manager'
-            elif 'director' in grupos:
-                self.fields['rol'].initial = 'director'
-            else:
-                self.fields['rol'].initial = 'editor'
-        self._configurar_carreras(creator_is_admin)
+    field_order = ['username', 'first_name', 'last_name', 'email', 'password_nueva', 'rol', 'carreras']
 
     def save(self, commit=True):
         user = super().save(commit=False)
@@ -256,9 +299,7 @@ class UsuarioEditarForm(_CarrerasDirigidasMixin, forms.ModelForm):
             user.set_password(pwd)
         if commit:
             user.save()
-            from django.contrib.auth.models import Group
-            user.groups.set([Group.objects.get(name=self.cleaned_data['rol'])])
-            self._guardar_carreras(user)
+            self._guardar_rol_y_carreras(user)
         return user
 
 

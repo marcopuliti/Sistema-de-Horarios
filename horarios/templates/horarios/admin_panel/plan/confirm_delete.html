@@ -1,0 +1,30 @@
+{% extends 'horarios/base.html' %}
+{% block title %}Eliminar plan de estudios{% endblock %}
+
+{% block content %}
+<div class="card shadow-sm border-danger" style="max-width: 520px;">
+  <div class="card-header bg-danger text-white">
+    <i class="bi bi-exclamation-triangle"></i> Confirmar eliminación
+  </div>
+  <div class="card-body">
+    <p>¿Estás seguro de que querés eliminar este plan de estudios?</p>
+    <div class="alert alert-danger">
+      <strong>{{ object.carrera.nombre }}</strong> – {{ object.nombre_corto }}<br>
+      {% if n_materias %}
+        Esta acción eliminará también <strong>{{ n_materias }} materia{{ n_materias|pluralize }}</strong>
+        y <strong>{{ n_horarios }} horario{{ n_horarios|pluralize }}</strong> de este plan.
+      {% else %}
+        El plan no tiene materias.
+      {% endif %}
+      {% if object.es_por_defecto %}<br>Es el plan por defecto de la carrera: pasará a mostrarse el plan más antiguo.{% endif %}
+    </div>
+    <form method="post">
+      {% csrf_token %}
+      <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-danger"><i class="bi bi-trash"></i> Eliminar</button>
+        <a href="{% url 'plan_list_panel' %}?carrera={{ object.carrera_id }}" class="btn btn-secondary"><i class="bi bi-x"></i> Cancelar</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

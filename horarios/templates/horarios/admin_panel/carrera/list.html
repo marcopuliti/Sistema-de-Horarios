@@ -23,6 +23,7 @@
           <th>Nombre</th>
           <th>Duración</th>
           <th>Planes</th>
+          <th>Plan por defecto</th>
           <th>Materias</th>
           <th>Horarios</th>
           <th></th>
@@ -34,12 +35,16 @@
             <td><span class="badge bg-secondary">{{ c.codigo }}</span></td>
             <td class="fw-semibold">{{ c.nombre }}</td>
             <td>{{ c.duracion_anos }} años</td>
-            <td>{{ c.n_planes }}</td>
+            <td><a href="{% url 'plan_list_panel' %}?carrera={{ c.pk }}" title="Ver planes">{{ c.n_planes }}</a></td>
+            <td class="small">{% if c.plan_por_defecto %}{{ c.plan_por_defecto.nombre_corto }}{% else %}<span class="text-muted">el más antiguo</span>{% endif %}</td>
             <td>{{ c.n_materias }}</td>
             <td>{{ c.n_horarios }}</td>
             <td class="text-end text-nowrap">
               <a href="{% url 'reporte_horarios_carrera_excel' c.pk %}" class="btn btn-sm btn-outline-success" title="Descargar horarios en Excel">
                 <i class="bi bi-file-earmark-excel"></i>
+              </a>
+              <a href="{% url 'plan_list_panel' %}?carrera={{ c.pk }}" class="btn btn-sm btn-outline-primary" title="Planes de estudios">
+                <i class="bi bi-journals"></i>
               </a>
               <a href="{% url 'carrera_edit' c.pk %}" class="btn btn-sm btn-outline-secondary">
                 <i class="bi bi-pencil"></i>

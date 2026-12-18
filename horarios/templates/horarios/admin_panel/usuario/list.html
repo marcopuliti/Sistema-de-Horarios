@@ -1,9 +1,9 @@
 {% extends 'horarios/base.html' %}
-{% block title %}Usuarios editores – Panel{% endblock %}
+{% block title %}Usuarios – Panel{% endblock %}
 
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
-  <h1 class="h2 mb-0"><i class="bi bi-people"></i> Usuarios editores</h1>
+  <h1 class="h2 mb-0"><i class="bi bi-people"></i> Usuarios</h1>
   <a href="{% url 'usuario_create' %}" class="btn btn-primary">
     <i class="bi bi-person-plus"></i> Nuevo usuario
   </a>
@@ -18,7 +18,7 @@
           <th>Nombre</th>
           <th>Email</th>
           <th>Rol</th>
-          <th>Materias asignadas</th>
+          <th>Carreras asignadas</th>
           <th class="text-end">Acciones</th>
         </tr>
       </thead>
@@ -29,44 +29,29 @@
             <td>{{ u.get_full_name|default:"—" }}</td>
             <td class="text-muted small">{{ u.email|default:"—" }}</td>
             <td>
+              {% if u.is_superuser %}<span class="badge bg-danger">superusuario</span>{% endif %}
               {% for g in u.groups.all %}
-                <span class="badge
-                  {% if g.name == 'admin' %}bg-danger
-                  {% elif g.name == 'manager' %}bg-warning text-dark
-                  {% elif g.name == 'director' %}bg-success
-                  {% else %}bg-primary{% endif %}">
-                  {{ g.name }}
+                <span class="badge {% if g.name == 'admin' %}bg-danger{% elif g.name == 'director' %}bg-success{% else %}bg-secondary{% endif %}">
+                  {% if g.name == 'admin' %}administrador{% elif g.name == 'director' %}director{% else %}{{ g.name }}{% endif %}
                 </span>
-                {% if g.name == 'director' %}
-                  {% for d in u.direcciones.all %}
-                    <span class="badge bg-light text-success border border-success" title="{{ d.carrera.nombre }}">{{ d.carrera.codigo }}</span>
-                  {% endfor %}
-                {% endif %}
               {% empty %}
-                <span class="badge bg-secondary">sin rol</span>
+                {% if not u.is_superuser %}<span class="badge bg-secondary">sin rol</span>{% endif %}
               {% endfor %}
-              {% if u.is_superuser %}
-                <span class="badge bg-danger">superuser</span>
-              {% endif %}
             </td>
-            <td>
-              <span class="badge bg-light text-dark border">
-                {{ u.asignaciones.count }} materia{{ u.asignaciones.count|pluralize }}
-              </span>
+            <td class="small">
+              {% for d in u.direcciones.all %}
+                <span class="badge bg-light text-success border border-success" title="{{ d.carrera.nombre }}">{{ d.carrera.codigo }}</span>
+              {% empty %}<span class="text-muted">—</span>{% endfor %}
             </td>
-            <td class="text-end">
-              <a href="{% url 'asignacion_list' %}?usuario={{ u.pk }}"
-                 class="btn btn-sm btn-outline-secondary" title="Ver asignaciones">
-                <i class="bi bi-bookmark"></i>
-              </a>
-              <a href="{% url 'usuario_edit' u.pk %}"
-                 class="btn btn-sm btn-outline-primary">
+            <td class="text-end text-nowrap">
+              <a href="{% url 'usuario_edit' u.pk %}" class="btn btn-sm btn-outline-primary" title="Editar">
                 <i class="bi bi-pencil"></i>
               </a>
-              <a href="{% url 'usuario_delete' u.pk %}"
-                 class="btn btn-sm btn-outline-danger">
-                <i class="bi bi-trash"></i>
-              </a>
+              {% if u != request.user %}
+                <a href="{% url 'usuario_delete' u.pk %}" class="btn btn-sm btn-outline-danger" title="Eliminar">
+                  <i class="bi bi-trash"></i>
+                </a>
+              {% endif %}
             </td>
           </tr>
         {% endfor %}
@@ -74,9 +59,7 @@
     </table>
   </div>
 {% else %}
-  <div class="alert alert-info">
-    <i class="bi bi-info-circle"></i> No hay usuarios editores creados aún.
-  </div>
+  <div class="alert alert-info"><i class="bi bi-info-circle"></i> No hay usuarios creados aún.</div>
 {% endif %}
 
 <div class="mt-3">

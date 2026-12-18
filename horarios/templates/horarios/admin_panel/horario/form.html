@@ -63,90 +63,26 @@
             <th>Día</th>
             <th>Hora inicio</th>
             <th>Hora fin</th>
-            <th>Aula</th>
+            <th>Aula <span class="fw-normal text-muted small">(edificio → planta → aula)</span></th>
             <th></th>
           </tr>
         </thead>
         <tbody id="bloques-body">
           {% for bloque_form in formset %}
-            <tr class="bloque-row {% if bloque_form.DELETE.value %}d-none{% endif %}">
-              {% for hidden in bloque_form.hidden_fields %}{{ hidden }}{% endfor %}
-              <td>
-                {{ bloque_form.dia_semana }}
-                {% if bloque_form.dia_semana.errors %}
-                  <div class="text-danger small">{{ bloque_form.dia_semana.errors }}</div>
-                {% endif %}
-              </td>
-              <td>
-                {{ bloque_form.hora_inicio }}
-                {% if bloque_form.hora_inicio.errors %}
-                  <div class="text-danger small">{{ bloque_form.hora_inicio.errors }}</div>
-                {% endif %}
-              </td>
-              <td>
-                {{ bloque_form.hora_fin }}
-                {% if bloque_form.hora_fin.errors %}
-                  <div class="text-danger small">{{ bloque_form.hora_fin.errors }}</div>
-                {% endif %}
-              </td>
-              <td>
-                <div class="input-group">
-                  {{ bloque_form.aula }}
-                  <button type="button" class="btn btn-outline-secondary btn-nueva-aula" title="Nueva aula">
-                    <i class="bi bi-plus-lg"></i>
-                  </button>
-                </div>
-                {% if bloque_form.aula.errors %}
-                  <div class="text-danger small">{{ bloque_form.aula.errors }}</div>
-                {% endif %}
-              </td>
-              <td class="text-end">
-                {% if bloque_form.DELETE %}
-                  <label class="btn btn-sm btn-outline-danger delete-btn">
-                    {{ bloque_form.DELETE }}
-                    <i class="bi bi-trash"></i>
-                  </label>
-                {% endif %}
-              </td>
-            </tr>
+            {% include "horarios/admin_panel/horario/_bloque_row.html" with f=bloque_form %}
           {% endfor %}
         </tbody>
       </table>
+      <p class="small text-muted px-3 py-2 mb-0">
+        <i class="bi bi-info-circle"></i>
+        Si el edificio, la planta o el aula no están en la lista, elegí la opción <strong>"Otro…"</strong> al final
+        y escribilo. Las aulas nuevas quedan registradas para que un administrador las revise;
+        mientras tanto el horario se muestra con lo que escribiste.
+      </p>
 
       <!-- Plantilla de fila vacía para JS -->
       <template id="bloque-empty-form">
-        <tr class="bloque-row">
-          <td>
-            <select name="bloques-__prefix__-dia_semana" class="form-select">
-              <option value="lunes">Lunes</option>
-              <option value="martes">Martes</option>
-              <option value="miercoles">Miércoles</option>
-              <option value="jueves">Jueves</option>
-              <option value="viernes">Viernes</option>
-              <option value="sabado">Sábado</option>
-            </select>
-          </td>
-          <td><input type="time" name="bloques-__prefix__-hora_inicio" class="form-control"></td>
-          <td><input type="time" name="bloques-__prefix__-hora_fin" class="form-control"></td>
-          <td>
-            <div class="input-group">
-              <select name="bloques-__prefix__-aula" class="form-select">
-                <option value="">— Sin aula —</option>
-                {% for a in aulas_disponibles %}
-                  <option value="{{ a.pk }}">{{ a }}</option>
-                {% endfor %}
-              </select>
-              <button type="button" class="btn btn-outline-secondary btn-nueva-aula" title="Nueva aula">
-                <i class="bi bi-plus-lg"></i>
-              </button>
-            </div>
-          </td>
-          <td class="text-end">
-            <button type="button" class="btn btn-sm btn-outline-danger remove-new-btn">
-              <i class="bi bi-trash"></i>
-            </button>
-          </td>
-        </tr>
+        {% include "horarios/admin_panel/horario/_bloque_row.html" with f=formset.empty_form plantilla=True %}
       </template>
     </div>
   </div>
@@ -162,62 +98,112 @@
   </div>
 </form>
 
-<!-- Modal: Nueva Aula -->
-<div class="modal fade" id="modalNuevaAula" tabindex="-1" aria-labelledby="modalNuevaAulaLabel" aria-hidden="true">
-  <div class="modal-dialog">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title" id="modalNuevaAulaLabel">
-          <i class="bi bi-door-open"></i> Nueva Aula
-        </h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-      </div>
-      <div class="modal-body">
-        <div id="aula-errors" class="alert alert-danger d-none"></div>
-        <div class="mb-3">
-          <label for="modal-aula-ubicacion" class="form-label fw-semibold">
-            Ubicación <span class="text-danger">*</span>
-          </label>
-          <select id="modal-aula-ubicacion" class="form-select">
-            {% for val, lbl in aula_form.fields.ubicacion.choices %}
-              <option value="{{ val }}">{{ lbl }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="mb-3">
-          <label for="modal-aula-planta" class="form-label fw-semibold">Planta</label>
-          <select id="modal-aula-planta" class="form-select">
-            <option value="">— Sin planta —</option>
-            {% for val, lbl in aula_form.fields.planta.choices %}
-              {% if val %}<option value="{{ val }}">{{ lbl }}</option>{% endif %}
-            {% endfor %}
-          </select>
-        </div>
-        <div class="mb-3">
-          <label for="modal-aula-nombre" class="form-label fw-semibold">
-            Número / Nombre <span class="text-danger">*</span>
-          </label>
-          <input type="text" id="modal-aula-nombre" class="form-control"
-                 placeholder="Ej: 205, Lab. Informática">
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-        <button type="button" class="btn btn-primary" id="btn-guardar-aula">
-          <i class="bi bi-check-lg"></i> Guardar
-        </button>
-      </div>
-    </div>
-  </div>
-</div>
-
+{{ aulas_json|json_script:"aulas-data" }}
 <script>
 (function () {
+  const NUEVO = '__nuevo__', SIN_PLANTA = '__vacia__';
+  const AULAS = JSON.parse(document.getElementById('aulas-data').textContent);
   const totalFormsInput = document.querySelector('#id_bloques-TOTAL_FORMS');
   const body = document.getElementById('bloques-body');
   const template = document.getElementById('bloque-empty-form');
 
-  // Checkbox de eliminación
+  const normal = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  function ordenPlanta(p) {
+    const t = normal(p);
+    if (!t) return [0, 0];
+    if (t.includes('baja') || t === 'pb') return [1, 0];
+    const m = t.match(/\d+/);
+    return [2, m ? parseInt(m[0]) : 99];
+  }
+  const compararPlantas = (a, b) => {
+    const x = ordenPlanta(a), y = ordenPlanta(b);
+    return x[0] - y[0] || x[1] - y[1] || a.localeCompare(b, 'es');
+  };
+  function opcion(select, valor, texto) {
+    const o = document.createElement('option');
+    o.value = valor; o.textContent = texto;
+    select.appendChild(o);
+  }
+
+  // ── Desplegables en cascada: edificio → planta → aula ──────────────────────
+  function iniciarSelector(div) {
+    const selE = div.querySelector('.sel-edificio');
+    const selP = div.querySelector('.sel-planta');
+    const selA = div.querySelector('.sel-aula');
+    const inE = div.querySelector('[name$="-edificio_nuevo"]');
+    const inP = div.querySelector('[name$="-planta_nueva"]');
+    const inA = div.querySelector('[name$="-aula_nueva"]');
+
+    function mostrarInputs() {
+      inE.classList.toggle('d-none', selE.value !== NUEVO);
+      inP.classList.toggle('d-none', selP.value !== NUEVO);
+      inA.classList.toggle('d-none', selA.value !== NUEVO);
+    }
+
+    function llenarEdificios() {
+      selE.innerHTML = '';
+      opcion(selE, '', '— Sin aula —');
+      [...new Set(AULAS.map(a => a.edificio))]
+        .sort((a, b) => a.localeCompare(b, 'es'))
+        .forEach(e => opcion(selE, e, e));
+      opcion(selE, NUEVO, '➕ Otro edificio…');
+    }
+
+    function llenarPlantas() {
+      selP.innerHTML = '';
+      const edificio = selE.value;
+      selP.disabled = !edificio;
+      if (!edificio) { opcion(selP, '', '— Planta —'); return; }
+      if (edificio === NUEVO) {
+        opcion(selP, NUEVO, '➕ Planta nueva…');
+        opcion(selP, SIN_PLANTA, 'Sin planta');
+        return;
+      }
+      const plantas = [...new Set(AULAS.filter(a => a.edificio === edificio).map(a => a.planta))]
+        .sort(compararPlantas);
+      if (plantas.length > 1) opcion(selP, '', '— Elegí la planta —');
+      plantas.forEach(p => opcion(selP, p || SIN_PLANTA, p || 'Sin planta'));
+      opcion(selP, NUEVO, '➕ Otra planta…');
+    }
+
+    function llenarAulas() {
+      selA.innerHTML = '';
+      const edificio = selE.value, planta = selP.value;
+      selA.disabled = !edificio || !planta;
+      if (selA.disabled) { opcion(selA, '', '— Aula —'); return; }
+      if (edificio === NUEVO || planta === NUEVO) {
+        opcion(selA, NUEVO, '➕ Aula nueva…');
+        return;
+      }
+      opcion(selA, '', '— Elegí el aula —');
+      const plantaReal = planta === SIN_PLANTA ? '' : planta;
+      AULAS.filter(a => a.edificio === edificio && a.planta === plantaReal)
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', {numeric: true}))
+        .forEach(a => opcion(selA, String(a.id), a.nombre + (a.pendiente ? ' (pendiente de revisión)' : '')));
+      opcion(selA, NUEVO, '➕ Otra aula…');
+    }
+
+    function elegir(select, valor) {
+      if (valor && [...select.options].some(o => o.value === valor)) select.value = valor;
+    }
+
+    selE.addEventListener('change', () => { llenarPlantas(); llenarAulas(); mostrarInputs(); });
+    selP.addEventListener('change', () => { llenarAulas(); mostrarInputs(); });
+    selA.addEventListener('change', mostrarInputs);
+
+    // Estado inicial (bloque existente o formulario devuelto con errores)
+    llenarEdificios();
+    elegir(selE, div.dataset.edificio);
+    llenarPlantas();
+    elegir(selP, div.dataset.planta);
+    llenarAulas();
+    elegir(selA, div.dataset.aula);
+    mostrarInputs();
+  }
+
+  document.querySelectorAll('#bloques-body .aula-selector').forEach(iniciarSelector);
+
+  // Checkbox de eliminación de bloques existentes
   document.querySelectorAll('.delete-btn input[type=checkbox]').forEach(chk => {
     chk.classList.add('d-none');
     chk.closest('tr').style.opacity = chk.checked ? '0.4' : '';
@@ -230,75 +216,17 @@
   document.getElementById('btn-agregar-bloque').addEventListener('click', function () {
     const idx = parseInt(totalFormsInput.value);
     const clone = template.content.cloneNode(true);
-    clone.querySelectorAll('[name]').forEach(el => {
-      el.name = el.name.replace('__prefix__', idx);
-      if (el.id) el.id = el.id.replace('__prefix__', idx);
-    });
-    clone.querySelector('.remove-new-btn').addEventListener('click', function () {
-      this.closest('tr').remove();
-      totalFormsInput.value = parseInt(totalFormsInput.value) - 1;
-    });
-    // Adjuntar listener de "nueva aula" al botón del nuevo bloque
-    clone.querySelector('.btn-nueva-aula').addEventListener('click', abrirModalNuevaAula);
-    body.appendChild(clone);
-    totalFormsInput.value = idx + 1;
-  });
-
-  // ── Modal Nueva Aula ────────────────────────────────────────────────────────
-  let modal = null;
-  let selectObjetivo = null;
-
-  function abrirModalNuevaAula() {
-    if (!modal) modal = new bootstrap.Modal(document.getElementById('modalNuevaAula'));
-    selectObjetivo = this.closest('td').querySelector('select');
-    document.getElementById('aula-errors').classList.add('d-none');
-    modal.show();
-  }
-
-  // Asociar listener a botones ya presentes en la tabla
-  document.querySelectorAll('.btn-nueva-aula').forEach(btn => {
-    btn.addEventListener('click', abrirModalNuevaAula);
-  });
-
-  document.getElementById('btn-guardar-aula').addEventListener('click', async function () {
-    const errDiv = document.getElementById('aula-errors');
-    errDiv.classList.add('d-none');
-
-    const data = new FormData();
-    data.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
-    data.append('ubicacion', document.getElementById('modal-aula-ubicacion').value);
-    data.append('planta',    document.getElementById('modal-aula-planta').value);
-    data.append('nombre',    document.getElementById('modal-aula-nombre').value);
-
-    const resp = await fetch('{% url "aula_crear_inline" %}', { method: 'POST', body: data });
-    const json = await resp.json();
-
-    if (resp.ok) {
-      const option = new Option(json.display, json.pk);
-
-      // Agregar opción a todos los selects de aula visibles
-      document.querySelectorAll('select[name$="-aula"]').forEach(sel => {
-        sel.appendChild(option.cloneNode(true));
+    clone.querySelectorAll('[name], [id], label[for]').forEach(el => {
+      ['name', 'id', 'for'].forEach(attr => {
+        if (el.hasAttribute(attr)) el.setAttribute(attr, el.getAttribute(attr).replace('__prefix__', idx));
       });
-
-      // Agregar opción al template para futuros bloques
-      const tplSelect = template.content.querySelector('select[name$="-aula"]');
-      if (tplSelect) tplSelect.appendChild(option.cloneNode(true));
-
-      // Seleccionar en el select que disparó el modal
-      if (selectObjetivo) selectObjetivo.value = json.pk;
-
-      // Limpiar campos del modal
-      document.getElementById('modal-aula-nombre').value = '';
-      document.getElementById('modal-aula-ubicacion').selectedIndex = 0;
-      document.getElementById('modal-aula-planta').selectedIndex = 0;
-
-      modal.hide();
-    } else {
-      const msgs = Object.values(json.errors || {}).flat().join(' ');
-      errDiv.textContent = msgs || 'Error al guardar el aula.';
-      errDiv.classList.remove('d-none');
-    }
+    });
+    const fila = clone.querySelector('tr');
+    // Quitar una fila nueva: se saca del DOM sin tocar TOTAL_FORMS (el form vacío se ignora)
+    fila.querySelector('.remove-new-btn').addEventListener('click', () => fila.remove());
+    body.appendChild(clone);
+    iniciarSelector(fila.querySelector('.aula-selector'));
+    totalFormsInput.value = idx + 1;
   });
 })();
 </script>

@@ -14,7 +14,7 @@ Si la cuenta ya existe se le agrega el rol director y la carrera, sin tocar su c
 
 Uso:
     python manage.py importar_directores directores.xlsx --dry-run
-    python manage.py importar_directores directores.xlsx [--creado-por admin]
+    python manage.py importar_directores directores.xlsx
 """
 
 import csv
@@ -26,8 +26,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
 from django.db import transaction
 
-from horarios.management.commands.importar_docentes import normalizar, separar_nombre
-from horarios.models import Carrera, DirectorCarrera, PerfilEditor
+from horarios.models import Carrera, DirectorCarrera
+from horarios.utils import normalizar, separar_nombre
 
 COLUMNAS = {
     'carrera':  {'carrera'},
@@ -62,7 +62,6 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('archivo', help='Ruta al .xlsx o .csv')
-        parser.add_argument('--creado-por', help='Username del admin que figura como creador de las cuentas')
         parser.add_argument('--dry-run', action='store_true', help='Muestra lo que haría sin guardar nada')
 
     def _leer_filas(self, archivo):
@@ -101,11 +100,6 @@ class Command(BaseCommand):
         filas = self._leer_filas(options['archivo'])
         dry_run = options['dry_run']
 
-        creado_por = None
-        if options.get('creado_por'):
-            creado_por = User.objects.filter(username=options['creado_por']).first()
-            if creado_por is None:
-                raise CommandError(f'No existe el usuario "{options["creado_por"]}".')
         try:
             grupo = Group.objects.get(name='director')
         except Group.DoesNotExist:
@@ -149,7 +143,6 @@ class Command(BaseCommand):
                                    first_name=nombre[:150], last_name=apellido[:150])
                     usuario.set_password(email)
                     usuario.save()
-                    PerfilEditor.objects.create(usuario=usuario, creado_por=creado_por)
                     creados.append(f'{email}  ({usuario.get_full_name()})  → {carrera.codigo} {carrera.nombre}')
                 else:
                     existentes.append(f'{usuario.username}  → {carrera.codigo} {carrera.nombre}')

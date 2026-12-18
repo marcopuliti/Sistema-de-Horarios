@@ -127,7 +127,8 @@ class Materia(models.Model):
         verbose_name_plural = 'Materias'
 
     def __str__(self):
-        return f"{self.nombre} ({self.carrera.codigo} – {self.ano}° año, {self.cuatrimestre}° cuat.)"
+        cuat = 'anual' if self.cuatrimestre == 3 else f'{self.cuatrimestre}° cuat.'
+        return f"{self.nombre} ({self.carrera.codigo} · {self.plan.nombre_corto} – {self.ano}° año, {cuat})"
 
     # La carrera se deriva del plan. Para consultas usar plan__carrera;
     # para no hacer una consulta por materia, select_related('plan__carrera').
@@ -146,26 +147,20 @@ class Materia(models.Model):
 
 
 class Aula(models.Model):
-    UBICACION_CHOICES = [
-        ('bloque_i',   'Bloque I'),
-        ('bloque_ii',  'Bloque II'),
-        ('bloque_iii', 'Bloque III'),
-        ('bloque_iv',  'Bloque IV'),
-        ('rectorado',  'Rectorado'),
-        ('barco',      'Barco'),
-        ('chacabuco',  'Chacabuco y Pedernera'),
-        ('normal',     'Escuela Normal Mixta'),
-    ]
-    PLANTA_CHOICES = [
-        ('pb', 'Planta baja'),
-        ('p1', '1° Piso'),
-        ('p2', '2° Piso'),
-        ('p3', '3° Piso'),
-    ]
+    """Edificio y planta son texto libre: los usuarios pueden proponer edificios, plantas
+    y aulas nuevas desde el formulario de horarios. Las aulas propuestas por alguien que
+    no es admin quedan pendientes (aprobada=False) hasta que un admin las acepta o las
+    vincula con un aula existente; mientras tanto los horarios las muestran igual."""
 
-    ubicacion = models.CharField(max_length=20, choices=UBICACION_CHOICES, verbose_name='Ubicación')
-    planta    = models.CharField(max_length=5,  choices=PLANTA_CHOICES,    verbose_name='Planta', blank=True)
+    ubicacion = models.CharField(max_length=100, verbose_name='Edificio')
+    planta    = models.CharField(max_length=50, blank=True, verbose_name='Planta')
     nombre    = models.CharField(max_length=100, verbose_name='Número / Nombre')
+    aprobada  = models.BooleanField(default=True, verbose_name='Aprobada')
+    creada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='aulas_propuestas', verbose_name='Propuesta por',
+    )
+    creada_el = models.DateTimeField(null=True, blank=True, verbose_name='Propuesta el')
 
     class Meta:
         ordering      = ['ubicacion', 'planta', 'nombre']
@@ -174,11 +169,34 @@ class Aula(models.Model):
         verbose_name_plural = 'Aulas'
 
     def __str__(self):
-        partes = [self.get_ubicacion_display()]
+        partes = [self.ubicacion]
         if self.planta:
-            partes.append(self.get_planta_display())
+            partes.append(self.planta)
         partes.append(self.nombre)
         return ' – '.join(partes)
+
+    @classmethod
+    def buscar_o_proponer(cls, edificio, planta, nombre, usuario=None):
+        """Devuelve el aula que coincide (sin importar mayúsculas ni acentos) o crea una nueva.
+        Edificio y planta se escriben como ya existen si coinciden con alguno.
+        Si la crea alguien que no es admin, queda pendiente de aprobación."""
+        from django.utils import timezone
+        from .decorators import is_admin
+        from .utils import limpiar, normalizar
+
+        edificio, planta, nombre = limpiar(edificio), limpiar(planta), limpiar(nombre)
+        existentes = list(cls.objects.all())
+        edificio = next((a.ubicacion for a in existentes if normalizar(a.ubicacion) == normalizar(edificio)), edificio)
+        planta = next((a.planta for a in existentes
+                       if a.ubicacion == edificio and normalizar(a.planta) == normalizar(planta)), planta)
+        for a in existentes:
+            if a.ubicacion == edificio and a.planta == planta and normalizar(a.nombre) == normalizar(nombre):
+                return a
+        aprobada = usuario is None or is_admin(usuario)
+        return cls.objects.create(
+            ubicacion=edificio, planta=planta, nombre=nombre, aprobada=aprobada,
+            creada_por=usuario, creada_el=timezone.now(),
+        )
 
 
 class Horario(models.Model):
@@ -229,29 +247,6 @@ class HorarioBloque(models.Model):
         return f"{self.get_dia_semana_display()} {self.hora_inicio:%H:%M}–{self.hora_fin:%H:%M}"
 
 
-class PerfilEditor(models.Model):
-    """Registra qué manager creó a cada usuario editor."""
-    usuario    = models.OneToOneField(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name='perfil_editor',
-    )
-    creado_por = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True, blank=True,
-        related_name='editores_creados',
-        verbose_name='Creado por',
-    )
-
-    class Meta:
-        verbose_name = 'Perfil de editor'
-        verbose_name_plural = 'Perfiles de editores'
-
-    def __str__(self):
-        return f"Perfil de {self.usuario.username}"
-
-
 class DirectorCarrera(models.Model):
     """Un director de carrera puede editar los horarios de todas las materias de su carrera."""
     usuario = models.ForeignKey(
@@ -274,26 +269,3 @@ class DirectorCarrera(models.Model):
 
     def __str__(self):
         return f"{self.usuario.username} → {self.carrera.nombre}"
-
-
-class MateriaAsignacion(models.Model):
-    usuario = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name='asignaciones',
-        verbose_name='Usuario',
-    )
-    materia = models.ForeignKey(
-        Materia,
-        on_delete=models.CASCADE,
-        related_name='asignaciones',
-        verbose_name='Materia',
-    )
-
-    class Meta:
-        unique_together = [('usuario', 'materia')]
-        verbose_name = 'Asignación de materia'
-        verbose_name_plural = 'Asignaciones de materias'
-
-    def __str__(self):
-        return f"{self.usuario.username} → {self.materia.nombre}"
