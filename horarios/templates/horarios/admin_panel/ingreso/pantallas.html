@@ -11,23 +11,38 @@
 </nav>
 
 <h1 class="h2 mb-1"><i class="bi bi-tv"></i> Pantallas para el televisor</h1>
-<p class="text-muted mb-4">
-  Horarios del curso de ingreso en Matemática de todas las carreras, con el estilo de los tableros de los aeropuertos.
-  Se generan con lo cargado en el sistema: si algo cambia, volvé a descargarlas.
+<p class="text-muted mb-3">
+  Horarios de todas las carreras con el estilo de los tableros de los aeropuertos, generados con lo cargado en el
+  sistema: si algo cambia, volvé a descargarlas.
 </p>
+
+<ul class="nav nav-pills mb-4">
+  {% for clave, nombre in contenidos %}
+    <li class="nav-item">
+      <a class="nav-link {% if clave == contenido %}active{% endif %}" href="?contenido={{ clave }}">{{ nombre }}</a>
+    </li>
+  {% endfor %}
+</ul>
+{% if contenido == 'primer_anio' %}
+  <div class="alert alert-light border small">
+    Materias de <strong>1° año del 1° cuatrimestre y anuales</strong> de los planes que dictan 1° año, con los horarios
+    que cargó cada director. Ideal para reemplazar las pantallas del ingreso cuando termina.
+  </div>
+{% endif %}
 
 <div class="row g-4">
   <div class="col-lg-4">
     <div class="card shadow-sm mb-3">
       <div class="card-body">
         <form method="get" class="mb-3">
+          <input type="hidden" name="contenido" value="{{ contenido }}">
           <label for="titulo" class="form-label fw-semibold">Título</label>
           <div class="input-group">
             <input type="text" name="titulo" id="titulo" value="{{ titulo }}" maxlength="40" class="form-control">
             <button type="submit" class="btn btn-outline-secondary">Actualizar</button>
           </div>
         </form>
-        <a href="{% url 'ingreso_pantallas_zip' %}?titulo={{ titulo|urlencode }}" class="btn btn-primary w-100">
+        <a href="{% url 'ingreso_pantallas_zip' %}?contenido={{ contenido }}&titulo={{ titulo|urlencode }}" class="btn btn-primary w-100">
           <i class="bi bi-download"></i> Descargar para el pendrive ({{ paginas|length }} imagen{{ paginas|length|pluralize:"es" }})
         </a>
       </div>
@@ -37,7 +52,7 @@
       <div class="card-header fw-semibold bg-light"><i class="bi bi-usb-drive"></i> Cómo usarlo en el televisor</div>
       <div class="card-body small">
         <ol class="ps-3 mb-0">
-          <li class="mb-1">Descomprimí el archivo ZIP y copiá las imágenes (<code>ingreso_01.jpg</code>, <code>ingreso_02.jpg</code>…) directamente en el pendrive, sin carpetas.</li>
+          <li class="mb-1">Descomprimí el archivo ZIP y copiá las imágenes (<code>{{ prefijo_archivo }}_01.jpg</code>, <code>{{ prefijo_archivo }}_02.jpg</code>…) directamente en el pendrive, sin carpetas. Si reemplazás las de otro contenido, borrá antes las anteriores.</li>
           <li class="mb-1">Conectá el pendrive al televisor y elegí la entrada <strong>USB</strong> → <strong>Fotos</strong>.</li>
           <li class="mb-1">Abrí la primera imagen y activá la <strong>presentación</strong> (slideshow) con <strong>repetición</strong>.</li>
           <li>En las opciones de la presentación, dejá unos <strong>15 segundos</strong> por imagen para que se alcance a leer.</li>
@@ -51,7 +66,7 @@
     {% for n in paginas %}
       <div class="mb-3">
         <div class="small text-muted mb-1">Pantalla {{ n }} de {{ paginas|length }}</div>
-        <img src="{% url 'ingreso_pantalla_imagen' n %}?titulo={{ titulo|urlencode }}" alt="Pantalla {{ n }}"
+        <img src="{% url 'ingreso_pantalla_imagen' n %}?contenido={{ contenido }}&titulo={{ titulo|urlencode }}" alt="Pantalla {{ n }}"
              class="img-fluid rounded shadow-sm border" loading="lazy">
       </div>
     {% endfor %}

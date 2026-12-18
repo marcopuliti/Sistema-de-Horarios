@@ -1386,3 +1386,68 @@ class PantallasTelevisorTests(TestCase):
         for url in (reverse('ingreso_pantallas'), reverse('ingreso_pantalla_imagen', args=[1]),
                     reverse('ingreso_pantallas_zip')):
             self.assertEqual(self.client.get(url).status_code, 403, url)
+
+
+class PantallasPrimerAnioTests(TestCase):
+    def setUp(self):
+        self.carrera = Carrera.objects.create(nombre='Licenciatura en Ciencias de Pantallas', codigo='PA01', duracion_anos=5)
+        self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='1/10', dicta_ano_1=False)
+        self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='2/25')
+        aula = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
+
+        def materia(plan, nombre, ano, cuatri, bloques=()):
+            m = Materia.objects.create(plan=plan, nombre=nombre, ano=ano, cuatrimestre=cuatri)
+            if bloques:
+                h = Horario.objects.create(materia=m, primer_dia_actividades=datetime.date(2027, 3, 9))
+                for dia, hora in bloques:
+                    HorarioBloque.objects.create(horario=h, dia_semana=dia, hora_inicio=datetime.time(hora),
+                                                 hora_fin=datetime.time(hora + 2), aula=aula)
+            return m
+
+        materia(self.nuevo, 'Cálculo I', 1, 1, [('miercoles', 10), ('lunes', 8)])
+        materia(self.nuevo, 'Álgebra I', 1, 1, [('lunes', 14)])
+        materia(self.nuevo, 'Inglés', 1, 3)                       # anual sin horario
+        materia(self.nuevo, 'Física I', 1, 2, [('martes', 8)])   # 2° cuatrimestre: no va
+        materia(self.nuevo, 'Análisis II', 2, 1, [('jueves', 8)])  # 2° año: no va
+        materia(self.viejo, 'Del Plan Viejo', 1, 1, [('viernes', 8)])  # plan que no dicta 1°: no va
+        self.coord = User.objects.create_user('coord.pa', password='x')
+        self.coord.groups.add(Group.objects.get(name='ingreso'))
+
+    def test_semana_de_primer_anio(self):
+        from .pantallas import filas_primer_anio
+        grupos = [g for g in filas_primer_anio() if g[0]['titulo'].startswith('Lic. en Cs. de Pantallas')]
+        self.assertEqual(len(grupos), 1)
+        filas = grupos[0]
+        self.assertEqual(filas[0], {'titulo': 'Lic. en Cs. de Pantallas'})
+        datos = [(f['principal'], f['horario'], f['materia']) for f in filas[1:]]
+        self.assertEqual(datos, [
+            ('LUNES', '08:00 – 10:00', 'Cálculo I'),
+            ('LUNES', '14:00 – 16:00', 'Álgebra I'),
+            ('MIÉRCOLES', '10:00 – 12:00', 'Cálculo I'),
+            (' ', 'A CONFIRMAR', 'Inglés (anual)'),
+        ])
+
+        # Si los dos planes dictan 1° año, cada uno va con su título
+        PlanEstudio.objects.filter(pk=self.viejo.pk).update(dicta_ano_1=True)
+        titulos = [g[0]['titulo'] for g in filas_primer_anio() if 'Pantallas' in g[0]['titulo']]
+        self.assertEqual(sorted(titulos), ['Lic. en Cs. de Pantallas · Plan 1/10', 'Lic. en Cs. de Pantallas · Plan 2/25'])
+
+    def test_panel_y_zip(self):
+        from .pantallas import titulo_por_defecto
+        self.assertEqual(titulo_por_defecto(datetime.date(2026, 12, 18), contenido='primer_anio'),
+                         '1° año · 1° cuatrimestre 2027')
+        self.client.force_login(self.coord)
+        resp = self.client.get(reverse('ingreso_pantallas'), {'contenido': 'primer_anio'})
+        self.assertContains(resp, '1° año – 1° cuatrimestre')
+        self.assertContains(resp, 'primer_anio_01.jpg')
+        self.assertEqual(resp.context['contenido'], 'primer_anio')
+
+        resp = self.client.get(reverse('ingreso_pantallas_zip'), {'contenido': 'primer_anio'})
+        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            self.assertTrue(zf.namelist()[0].startswith('primer_anio_01'))
+        resp = self.client.get(reverse('ingreso_pantalla_imagen', args=[1]), {'contenido': 'primer_anio'})
+        self.assertEqual(resp['Content-Type'], 'image/jpeg')
+
+        # Un contenido desconocido vuelve al del ingreso
+        resp = self.client.get(reverse('ingreso_pantallas'), {'contenido': 'otro'})
+        self.assertEqual(resp.context['contenido'], 'ingreso')

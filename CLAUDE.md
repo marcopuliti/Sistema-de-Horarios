@@ -194,12 +194,20 @@ change or add views:
   manage them at `/panel/ingreso/consultas/` (`consulta_*` views, `ConsultaIngresoForm`: classroom checkboxes grouped by
   building, plus optional free-text fields for one new classroom, proposed through `Aula.buscar_o_proponer`). `aula_vincular`
   and the pending classroom list also cover `BloqueIngreso` and `ConsultaIngreso.aulas`.
-- **TV screens** (`horarios/pantallas.py`): airport-board-style 1920×1080 JPGs of the Matemática blocks, one row per block,
-  grouped and alphabetised by carrera, with "A CONFIRMAR" for carreras without blocks. They are for the faculty TV,
-  played from a USB stick as a photo slideshow. Drawn with Pillow, using the Bitstream Vera font bundled with
-  reportlab (an xhtml2pdf dependency, so it also exists on Render) and the white emblem. `paginar()` spreads rows evenly across
-  screens without splitting a carrera. Admin or `ingreso` use `/panel/ingreso/pantallas/` for previews, an editable title
-  (default `titulo_por_defecto()`: from July on it is next year's "Ingreso") and a ZIP download (`ingreso_01.jpg`, `ingreso_02.jpg`…).
+- **TV screens** (`horarios/pantallas.py`): airport-board-style 1920×1080 JPGs for the faculty TV, played from a USB stick as
+  a photo slideshow. There are two contents in `CONTENIDOS`, each with its own columns:
+  - `'ingreso'`: Matemática blocks, one row per block, grouped and alphabetised by carrera; carreras without blocks show
+    "A CONFIRMAR".
+  - `'primer_anio'`: per carrera (and per plan when two plans teach year 1, i.e. `plan.dicta(1)`), a title row followed by the
+    week of 1st-year, 1st-semester and annual materias sorted by day and time (DÍA · HORARIO · MATERIA · AULA). Materias with
+    no schedule are listed last as "A CONFIRMAR".
+
+  Rows are dicts. The `principal` key fills the first column, which is shown only when it changes and also drives the
+  alternating shading. `{'titulo': ...}` rows draw a section band. `paginar()` spreads rows evenly without splitting groups;
+  a group that doesn't fit gets its title repeated with "(cont.)". Drawn with Pillow, using the Bitstream Vera font bundled
+  with reportlab (an xhtml2pdf dependency, so it also exists on Render) and the white emblem. Admin or `ingreso` use
+  `/panel/ingreso/pantallas/?contenido=…` (also linked from Reportes) for previews, an editable title (default
+  `titulo_por_defecto(contenido=…)`; from July on it uses next year) and a ZIP download (`<contenido>_01.jpg`…).
 - **Proposed classrooms**: any panel user can propose a new building, floor or classroom from the schedule
   form. If the user isn't an admin, the classroom is created with `aprobada=False` and the horario uses it right
   away. Admins review proposals at `/panel/aulas/pendientes/` (`aula_pendiente_list`): `aula_aceptar` sets

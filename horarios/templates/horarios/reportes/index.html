@@ -102,6 +102,21 @@
       </div>
     </div>
   </div>
+    <div class="col-md-4">
+      <div class="card shadow-sm h-100">
+        <div class="card-body">
+          <h5 class="card-title"><i class="bi bi-tv text-danger"></i> Pantallas para el televisor</h5>
+          <p class="card-text text-muted small">
+            Imágenes estilo tablero de aeropuerto para mostrar desde un pendrive: el curso de ingreso
+            o los horarios de 1° año, 1° cuatrimestre de todas las carreras.
+          </p>
+        </div>
+        <div class="card-footer bg-transparent d-flex gap-2">
+          <a href="{% url 'ingreso_pantallas' %}?contenido=ingreso" class="btn btn-outline-primary btn-sm flex-fill">Ingreso</a>
+          <a href="{% url 'ingreso_pantallas' %}?contenido=primer_anio" class="btn btn-primary btn-sm flex-fill">1° año · 1° cuatr.</a>
+        </div>
+      </div>
+    </div>
   {% endif %}
 </div>
 {% endblock %}

@@ -396,21 +396,30 @@ def _puede_coordinar_ingreso(user):
     return is_admin(user) or is_coordinador_ingreso(user)
 
 
-def _titulo_pantallas(request):
-    from .pantallas import titulo_por_defecto
-    return (request.GET.get('titulo') or '').strip()[:40] or titulo_por_defecto()
+def _parametros_pantallas(request):
+    """(contenido, título) de las pantallas para el televisor, a partir de la URL."""
+    from .pantallas import CONTENIDOS, titulo_por_defecto
+    contenido = request.GET.get('contenido', 'ingreso')
+    if contenido not in CONTENIDOS:
+        contenido = 'ingreso'
+    titulo = (request.GET.get('titulo') or '').strip()[:40] or titulo_por_defecto(contenido=contenido)
+    return contenido, titulo
 
 
 @panel_required
 def ingreso_pantallas(request):
-    """Imágenes para el televisor de la facultad (estilo tablero de aeropuerto)."""
+    """Imágenes para el televisor de la facultad (estilo tablero de aeropuerto): el curso de
+    ingreso en Matemática o los horarios de 1° año, 1° cuatrimestre."""
     if not _puede_coordinar_ingreso(request.user):
-        return HttpResponseForbidden('Solo Coordinación de ingreso genera las pantallas.')
-    from .pantallas import filas_matematica, paginar
-    titulo = _titulo_pantallas(request)
+        return HttpResponseForbidden('Solo Coordinación de ingreso o un administrador generan las pantallas.')
+    from .pantallas import CONTENIDOS, grupos_de, paginar
+    contenido, titulo = _parametros_pantallas(request)
     return render(request, 'horarios/admin_panel/ingreso/pantallas.html', {
         'titulo': titulo,
-        'paginas': range(1, len(paginar(filas_matematica())) + 1),
+        'contenido': contenido,
+        'contenidos': [(clave, c['nombre']) for clave, c in CONTENIDOS.items()],
+        'paginas': range(1, len(paginar(grupos_de(contenido))) + 1),
+        'prefijo_archivo': CONTENIDOS[contenido]['archivo'],
     })
 
 
@@ -420,7 +429,8 @@ def ingreso_pantalla_imagen(request, numero):
         return HttpResponseForbidden()
     from django.http import HttpResponse
     from .pantallas import generar_pantallas
-    pantallas = generar_pantallas(_titulo_pantallas(request))
+    contenido, titulo = _parametros_pantallas(request)
+    pantallas = generar_pantallas(titulo, contenido)
     if not 1 <= numero <= len(pantallas):
         raise Http404
     buffer = io.BytesIO()
@@ -435,8 +445,8 @@ def ingreso_pantallas_zip(request):
     from django.http import HttpResponse
     from django.utils.text import slugify
     from .pantallas import zip_pantallas
-    titulo = _titulo_pantallas(request)
-    response = HttpResponse(zip_pantallas(titulo), content_type='application/zip')
+    contenido, titulo = _parametros_pantallas(request)
+    response = HttpResponse(zip_pantallas(titulo, contenido), content_type='application/zip')
     response['Content-Disposition'] = f'attachment; filename="pantallas_{slugify(titulo)}.zip"'
     return response
 

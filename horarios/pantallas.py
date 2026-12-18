@@ -1,6 +1,11 @@
-"""Pantallas para el televisor de la facultad: horarios del curso de ingreso en Matemática con
-estilo de tablero de aeropuerto. Se generan como imágenes JPG Full HD (1920×1080), que cualquier
-televisor muestra desde un pendrive en modo presentación de fotos."""
+"""Pantallas para el televisor de la facultad, con estilo de tablero de aeropuerto. Se generan
+como imágenes JPG Full HD (1920×1080), que cualquier televisor muestra desde un pendrive en
+modo presentación de fotos. Hay dos contenidos (CONTENIDOS):
+
+- 'ingreso': curso de ingreso en Matemática, una fila por bloque agrupada por carrera.
+- 'primer_anio': horarios de 1° año, 1° cuatrimestre (y anuales) de cada carrera, como una
+  agenda semanal: una fila de título por carrera y debajo día, horario, materia y aula.
+"""
 
 import io
 import os
@@ -13,35 +18,56 @@ from PIL import Image, ImageDraw, ImageFont
 ANCHO, ALTO = 1920, 1080
 FONDO = (11, 15, 20)
 FONDO_ALTERNO = (20, 27, 36)
+FONDO_TITULO = (52, 18, 15)
 ROJO = (159, 29, 21)
 AMBAR = (255, 190, 30)
 BLANCO = (240, 240, 240)
 GRIS = (150, 156, 165)
+DIVISOR = (55, 62, 72)
 
 ALTO_FILA = 66
 Y_FILAS = 246
 Y_PIE = 1010
 FILAS_POR_PANTALLA = (Y_PIE - 10 - Y_FILAS) // ALTO_FILA   # 11
 
-COLUMNAS = [  # (título, x inicial, ancho)
-    ('CARRERA', 40, 860),
-    ('DÍA', 920, 250),
-    ('HORARIO', 1185, 320),
-    ('AULA', 1520, 360),
-]
-
 EMBLEMA = Path(__file__).parent / 'static' / 'horarios' / 'img' / 'emblema_fcfmyn_blanco.png'
 
 ABREVIATURAS = [
     ('Tecnicatura Universitaria en ', 'Tec. Univ. en '),
     ('Licenciatura en ', 'Lic. en '),
-    ('Profesorado en ', 'Prof. en '),
     ('Profesorado Universitario en ', 'Prof. Univ. en '),
+    ('Profesorado en ', 'Prof. en '),
     ('Ingeniería en ', 'Ing. en '),
     ('Ingeniería ', 'Ing. '),
     ('Ciencias ', 'Cs. '),
     (' con Orientación en ', ' – '),
 ]
+
+# Columnas de cada contenido: (título, clave de la fila, x, ancho, color, negrita, tamaño)
+CONTENIDOS = {
+    'ingreso': {
+        'nombre': 'Ingreso – curso de Matemática',
+        'archivo': 'ingreso',
+        'subtitulo': 'Curso de ingreso en Matemática · Horarios por carrera',
+        'columnas': [
+            ('CARRERA', 'principal', 40, 860, BLANCO, True, 33),
+            ('DÍA', 'dia', 920, 250, AMBAR, True, 34),
+            ('HORARIO', 'horario', 1185, 320, AMBAR, True, 34),
+            ('AULA', 'aula', 1520, 360, BLANCO, False, 30),
+        ],
+    },
+    'primer_anio': {
+        'nombre': '1° año – 1° cuatrimestre',
+        'archivo': 'primer_anio',
+        'subtitulo': 'Horarios de 1° año · 1° cuatrimestre (incluye materias anuales)',
+        'columnas': [
+            ('DÍA', 'principal', 40, 250, AMBAR, True, 34),
+            ('HORARIO', 'horario', 305, 320, AMBAR, True, 34),
+            ('MATERIA', 'materia', 640, 820, BLANCO, True, 31),
+            ('AULA', 'aula', 1480, 400, BLANCO, False, 30),
+        ],
+    },
+}
 
 
 def _fuente(tamano, negrita=False):
@@ -69,27 +95,77 @@ def _ajustar(draw, texto, fuente, ancho):
     return texto.rstrip() + '…'
 
 
+def _orden_dia():
+    from .models import HorarioBloque
+    return ({d: i for i, (d, _) in enumerate(HorarioBloque.DIA_CHOICES)}, dict(HorarioBloque.DIA_CHOICES))
+
+
+# ─── Datos ────────────────────────────────────────────────────────────────────
+
 def filas_matematica():
     """Una fila por bloque del curso de Matemática, agrupadas por carrera (orden alfabético).
-    Las carreras sin horario cargado aparecen con 'A confirmar'."""
-    from .models import BloqueIngreso, Carrera, HorarioBloque
-    orden_dia = {d: i for i, (d, _) in enumerate(HorarioBloque.DIA_CHOICES)}
-    dias = dict(HorarioBloque.DIA_CHOICES)
+    Las carreras sin horario cargado aparecen con 'A CONFIRMAR'."""
+    from .models import BloqueIngreso, Carrera
+    orden_dia, dias = _orden_dia()
     grupos = []
-    carreras = Carrera.objects.order_by('nombre').prefetch_related('bloques_ingreso__aula')
-    for carrera in carreras:
+    for carrera in Carrera.objects.order_by('nombre').prefetch_related('bloques_ingreso__aula'):
         bloques = sorted((b for b in carrera.bloques_ingreso.all() if b.tipo == BloqueIngreso.MATEMATICA),
                          key=lambda b: (orden_dia.get(b.dia_semana, 99), b.hora_inicio))
         filas = [{
-            'carrera': carrera.nombre,
+            'principal': carrera.nombre, 'carrera': carrera.nombre,
             'dia': dias[b.dia_semana].upper(),
             'horario': f'{b.hora_inicio:%H:%M} – {b.hora_fin:%H:%M}',
             'aula': b.aula,
-        } for b in bloques] or [{'carrera': carrera.nombre, 'dia': '', 'horario': 'A CONFIRMAR', 'aula': None,
-                                 'sin_horario': True}]
+        } for b in bloques] or [{'principal': carrera.nombre, 'carrera': carrera.nombre, 'dia': '',
+                                 'horario': 'A CONFIRMAR', 'aula': None}]
         grupos.append(filas)
     return grupos
 
+
+def filas_primer_anio():
+    """Por carrera (y por plan, si dos planes dictan 1° año): una fila de título y su semana de
+    1° año, 1° cuatrimestre más las anuales, ordenada por día y hora. Las materias sin horario
+    van al final con 'A CONFIRMAR'."""
+    from .models import Carrera, Materia
+    orden_dia, dias = _orden_dia()
+    grupos = []
+    for carrera in Carrera.objects.order_by('nombre').prefetch_related('planes'):
+        planes = [p for p in carrera.planes.all() if p.dicta(1)]
+        for plan in planes:
+            titulo = abreviar_carrera(carrera.nombre)
+            if len(planes) > 1:
+                titulo += f' · {plan.nombre_corto}'
+            materias = (Materia.objects.filter(plan=plan, ano=1, cuatrimestre__in=[1, 3])
+                        .select_related('horario').prefetch_related('horario__bloques__aula').order_by('nombre'))
+            bloques, sin_horario = [], []
+            for m in materias:
+                nombre = m.nombre + (' (anual)' if m.cuatrimestre == 3 else '')
+                horario = getattr(m, 'horario', None)
+                lista = list(horario.bloques.all()) if horario else []
+                if not lista:
+                    sin_horario.append(nombre)
+                bloques += [(b, nombre) for b in lista]
+            bloques.sort(key=lambda par: (orden_dia.get(par[0].dia_semana, 99), par[0].hora_inicio))
+            filas = [{'titulo': titulo}]
+            filas += [{
+                'principal': dias[b.dia_semana].upper(),
+                'horario': f'{b.hora_inicio:%H:%M} – {b.hora_fin:%H:%M}',
+                'materia': nombre, 'aula': b.aula,
+            } for b, nombre in bloques]
+            # principal ' ': no se ve en la columna DÍA pero separa estas filas del último día
+            filas += [{'principal': ' ', 'horario': 'A CONFIRMAR', 'materia': nombre, 'aula': None}
+                      for nombre in sin_horario]
+            if len(filas) == 1:
+                filas.append({'principal': ' ', 'horario': 'A CONFIRMAR', 'materia': 'Horarios a confirmar', 'aula': None})
+            grupos.append(filas)
+    return grupos
+
+
+def grupos_de(contenido):
+    return filas_primer_anio() if contenido == 'primer_anio' else filas_matematica()
+
+
+# ─── Reparto en pantallas ─────────────────────────────────────────────────────
 
 def _llenar(grupos, limite):
     pantallas, actual = [], []
@@ -98,8 +174,10 @@ def _llenar(grupos, limite):
             pantallas.append(actual)
             actual = []
         while len(filas) > limite:
-            pantallas.append(filas[:limite])
-            filas = filas[limite:]
+            parte, filas = filas[:limite], filas[limite:]
+            pantallas.append(parte)
+            if parte[0].get('titulo') and filas:   # el resto de la carrera sigue con su título
+                filas = [{'titulo': parte[0]['titulo'] + ' (cont.)'}] + filas
         actual.extend(filas)
     if actual or not pantallas:
         pantallas.append(actual)
@@ -121,6 +199,8 @@ def paginar(grupos, por_pantalla=FILAS_POR_PANTALLA):
     return minimo
 
 
+# ─── Dibujo ───────────────────────────────────────────────────────────────────
+
 def _texto_aula(draw, aula, fuente, ancho):
     if aula is None:
         return ''
@@ -130,7 +210,8 @@ def _texto_aula(draw, aula, fuente, ancho):
     return _ajustar(draw, aula.nombre, fuente, ancho)
 
 
-def dibujar_pantalla(filas, numero, total, titulo, subtitulo='Curso de ingreso en Matemática · Horarios por carrera'):
+def dibujar_pantalla(filas, numero, total, titulo, contenido='ingreso'):
+    config = CONTENIDOS[contenido]
     img = Image.new('RGB', (ANCHO, ALTO), FONDO)
     d = ImageDraw.Draw(img)
 
@@ -143,7 +224,7 @@ def dibujar_pantalla(filas, numero, total, titulo, subtitulo='Curso de ingreso e
         img.paste(emblema, (40, (150 - emblema.height) // 2), emblema)
         x_titulo = 40 + emblema.width + 30
     d.text((x_titulo, 22), titulo.upper(), font=_fuente(64, True), fill=BLANCO)
-    d.text((x_titulo, 100), subtitulo, font=_fuente(30), fill=(255, 225, 220))
+    d.text((x_titulo, 100), config['subtitulo'], font=_fuente(30), fill=(255, 225, 220))
     if total > 1:
         pagina = f'{numero}/{total}'
         f = _fuente(40, True)
@@ -151,30 +232,41 @@ def dibujar_pantalla(filas, numero, total, titulo, subtitulo='Curso de ingreso e
 
     # Títulos de columnas
     f_col = _fuente(28, True)
-    for nombre, x, _ in COLUMNAS:
+    for nombre, _, x, *_ in config['columnas']:
         d.text((x, 184), nombre, font=f_col, fill=AMBAR)
     d.line([40, 230, ANCHO - 40, 230], fill=AMBAR, width=3)
 
-    # Filas
-    f_carrera, f_dato, f_aula = _fuente(33, True), _fuente(34, True), _fuente(30)
-    anterior, grupo = None, -1
+    # Filas: el sombreado alterna cuando cambia la primera columna (carrera o día)
+    fuentes = {(n, t): _fuente(t, n) for *_, n, t in config['columnas']}
+    f_titulo = _fuente(34, True)
+    anterior, bloque = None, -1
     for i, fila in enumerate(filas):
         y = Y_FILAS + i * ALTO_FILA
-        nueva_carrera = fila['carrera'] != anterior
-        if nueva_carrera:
-            grupo += 1
-        if grupo % 2:  # sombreado alternado por carrera (todas sus filas iguales)
+        if 'titulo' in fila:
+            d.rectangle([20, y - 6, ANCHO - 20, y + ALTO_FILA - 6], fill=FONDO_TITULO)
+            d.rectangle([20, y - 6, 28, y + ALTO_FILA - 6], fill=ROJO)
+            d.text((44, y + 6), _ajustar(d, fila['titulo'], f_titulo, ANCHO - 100), font=f_titulo, fill=BLANCO)
+            anterior, bloque = None, -1
+            continue
+        cambia = fila['principal'] != anterior
+        if cambia:
+            bloque += 1
+        if bloque % 2:
             d.rectangle([20, y - 6, ANCHO - 20, y + ALTO_FILA - 6], fill=FONDO_ALTERNO)
-        if nueva_carrera:
-            if i:
-                d.line([40, y - 7, ANCHO - 40, y - 7], fill=(55, 62, 72), width=2)
-            (_, x, ancho) = COLUMNAS[0]
-            d.text((x, y + 6), _ajustar(d, abreviar_carrera(fila['carrera']), f_carrera, ancho),
-                   font=f_carrera, fill=BLANCO)
-        anterior = fila['carrera']
-        d.text((COLUMNAS[1][1], y + 5), fila['dia'], font=f_dato, fill=AMBAR)
-        d.text((COLUMNAS[2][1], y + 5), fila['horario'], font=f_dato, fill=AMBAR)
-        d.text((COLUMNAS[3][1], y + 8), _texto_aula(d, fila['aula'], f_aula, COLUMNAS[3][2]), font=f_aula, fill=BLANCO)
+        if cambia and anterior is not None:
+            d.line([40, y - 7, ANCHO - 40, y - 7], fill=DIVISOR, width=2)
+        for _, clave, x, ancho, color, negrita, tamano in config['columnas']:
+            fuente = fuentes[(negrita, tamano)]
+            if clave == 'principal':
+                if not cambia:
+                    continue
+                valor = abreviar_carrera(fila['principal']) if contenido == 'ingreso' else fila['principal']
+            elif clave == 'aula':
+                valor = _texto_aula(d, fila.get('aula'), fuente, ancho)
+            else:
+                valor = fila.get(clave, '')
+            d.text((x, y + 6), _ajustar(d, valor, fuente, ancho), font=fuente, fill=color)
+        anterior = fila['principal']
 
     if not filas:
         f = _fuente(40, True)
@@ -190,23 +282,32 @@ def dibujar_pantalla(filas, numero, total, titulo, subtitulo='Curso de ingreso e
     return img
 
 
-def generar_pantallas(titulo):
-    paginas = paginar(filas_matematica())
-    return [dibujar_pantalla(filas, i, len(paginas), titulo) for i, filas in enumerate(paginas, start=1)]
+def generar_pantallas(titulo, contenido='ingreso'):
+    paginas = paginar(grupos_de(contenido))
+    return [dibujar_pantalla(filas, i, len(paginas), titulo, contenido) for i, filas in enumerate(paginas, start=1)]
 
 
-def zip_pantallas(titulo):
-    """ZIP con ingreso_01.jpg, ingreso_02.jpg… (el televisor las muestra en orden de nombre)."""
+def zip_pantallas(titulo, contenido='ingreso'):
+    """ZIP con <contenido>_01.jpg, _02.jpg… (el televisor las muestra en orden de nombre)."""
+    prefijo = CONTENIDOS[contenido]['archivo']
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
-        for i, img in enumerate(generar_pantallas(titulo), start=1):
+        for i, img in enumerate(generar_pantallas(titulo, contenido), start=1):
             jpg = io.BytesIO()
             img.save(jpg, 'JPEG', quality=92)
-            zf.writestr(f'ingreso_{i:02d}.jpg', jpg.getvalue())
+            zf.writestr(f'{prefijo}_{i:02d}.jpg', jpg.getvalue())
     return buffer.getvalue()
 
 
-def titulo_por_defecto(hoy=None):
-    """El ingreso es a principio de año: desde julio se prepara el del año siguiente."""
+def _anio_lectivo(hoy=None):
+    """Desde julio se preparan las pantallas del año siguiente (el ingreso y el 1° cuatrimestre
+    son a principio de año)."""
     hoy = hoy or date.today()
-    return f'Ingreso {hoy.year + 1 if hoy.month >= 7 else hoy.year}'
+    return hoy.year + 1 if hoy.month >= 7 else hoy.year
+
+
+def titulo_por_defecto(hoy=None, contenido='ingreso'):
+    anio = _anio_lectivo(hoy)
+    if contenido == 'primer_anio':
+        return f'1° año · 1° cuatrimestre {anio}'
+    return f'Ingreso {anio}'
