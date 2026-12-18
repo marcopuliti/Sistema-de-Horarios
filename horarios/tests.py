@@ -1218,3 +1218,108 @@ class IngresoTests(TestCase):
         self.assertEqual(resp.context['form']['rol'].value(), 'ingreso')
         self.client.force_login(User.objects.create_superuser('root.ing', 'r@example.com', 'x'))
         self.assertEqual(self.client.get(reverse('admin:horarios_bloqueingreso_changelist')).status_code, 200)
+
+
+class ConsultasIngresoTests(TestCase):
+    def setUp(self):
+        from .models import ConsultaIngreso
+        self.ConsultaIngreso = ConsultaIngreso
+        self.c1 = Carrera.objects.create(nombre='Carrera Consultas Uno', codigo='CON01', duracion_anos=5)
+        self.c2 = Carrera.objects.create(nombre='Carrera Consultas Dos', codigo='CON02', duracion_anos=3)
+        self.a1 = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
+        self.a2 = Aula.objects.create(ubicacion='Bloque II', planta='Planta baja', nombre='Aula 51')
+        self.coord = User.objects.create_user('coord.con', password='x')
+        self.coord.groups.add(Group.objects.get(name='ingreso'))
+        self.director = User.objects.create_user('dir.con', password='x')
+        self.director.groups.add(Group.objects.get(name='director'))
+        DirectorCarrera.objects.create(usuario=self.director, carrera=self.c1)
+        self.admin = User.objects.create_user('admin.con', password='x')
+        self.admin.groups.add(Group.objects.get(name='admin'))
+
+    def test_coordinacion_carga_y_se_ve_en_todas_las_carreras(self):
+        self.client.force_login(self.coord)
+        self.assertContains(self.client.get(reverse('panel_dashboard')), reverse('consulta_list'))
+        resp = self.client.get(reverse('consulta_crear'))
+        self.assertContains(resp, 'Bloque II')  # aulas agrupadas por edificio
+        resp = self.client.post(reverse('consulta_crear'), {
+            'dia_semana': 'martes', 'hora_inicio': '17:00', 'hora_fin': '19:00',
+            'aulas': [self.a1.pk, self.a2.pk],
+        })
+        self.assertRedirects(resp, reverse('consulta_list'))
+        consulta = self.ConsultaIngreso.objects.get()
+        self.assertEqual(set(consulta.aulas.all()), {self.a1, self.a2})
+
+        for carrera in (self.c1, self.c2):  # la misma consulta en el ingreso de cada carrera
+            resp = self.client.get(reverse('ingreso_carrera', args=[carrera.pk]))
+            self.assertContains(resp, 'Martes · 17:00–19:00')
+            self.assertContains(resp, 'Bloque I – Planta baja – Aula 36')
+            self.assertContains(resp, 'Bloque II – Planta baja – Aula 51')
+            self.assertContains(resp, 'Clase de consulta')  # también en la grilla semanal
+            self.assertContains(resp, '2 aulas')
+
+        # Editar: dejar una sola aula
+        self.client.post(reverse('consulta_editar', args=[consulta.pk]), {
+            'dia_semana': 'martes', 'hora_inicio': '17:00', 'hora_fin': '19:00', 'aulas': [self.a2.pk]})
+        self.assertEqual(list(consulta.aulas.all()), [self.a2])
+
+        # Horario inválido
+        resp = self.client.post(reverse('consulta_crear'), {
+            'dia_semana': 'lunes', 'hora_inicio': '19:00', 'hora_fin': '18:00'})
+        self.assertContains(resp, 'posterior a la de inicio')
+
+        # Eliminar
+        self.client.post(reverse('consulta_eliminar', args=[consulta.pk]))
+        self.assertFalse(self.ConsultaIngreso.objects.exists())
+
+    def test_aula_nueva_queda_pendiente_y_se_vincula(self):
+        self.client.force_login(self.coord)
+        self.client.post(reverse('consulta_crear'), {
+            'dia_semana': 'jueves', 'hora_inicio': '10:00', 'hora_fin': '12:00', 'aulas': [self.a1.pk],
+            'aula_nueva_edificio': 'bloque ii', 'aula_nueva_planta': 'Planta baja', 'aula_nueva_nombre': 'Aula 52',
+        })
+        consulta = self.ConsultaIngreso.objects.get()
+        nueva = consulta.aulas.get(nombre='Aula 52')
+        self.assertEqual(nueva.ubicacion, 'Bloque II')  # se escribe como el edificio existente
+        self.assertFalse(nueva.aprobada)
+
+        # Faltando el nombre del aula nueva, no guarda
+        resp = self.client.post(reverse('consulta_crear'), {
+            'dia_semana': 'jueves', 'hora_inicio': '10:00', 'hora_fin': '12:00', 'aula_nueva_edificio': 'X'})
+        self.assertContains(resp, 'Escribí el nombre del aula nueva')
+
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse('aula_pendiente_list')), '(todas las carreras)')
+        self.client.post(reverse('aula_vincular', args=[nueva.pk]), {'destino': self.a2.pk})
+        self.assertEqual(set(consulta.aulas.all()), {self.a1, self.a2})
+
+    def test_permisos(self):
+        consulta = self.ConsultaIngreso.objects.create(dia_semana='lunes', hora_inicio=datetime.time(9),
+                                                       hora_fin=datetime.time(10))
+        self.client.force_login(self.director)
+        for url in (reverse('consulta_list'), reverse('consulta_crear'),
+                    reverse('consulta_editar', args=[consulta.pk])):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+        self.assertEqual(self.client.post(reverse('consulta_eliminar', args=[consulta.pk])).status_code, 403)
+        self.assertTrue(self.ConsultaIngreso.objects.exists())
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(reverse('consulta_list')).status_code, 200)
+        self.client.force_login(User.objects.create_superuser('root.con', 'r@example.com', 'x'))
+        self.assertEqual(self.client.get(reverse('admin:horarios_consultaingreso_changelist')).status_code, 200)
+
+
+class CalendarioAulaVisibleTests(TestCase):
+    def test_el_aula_se_ve_en_su_propia_linea(self):
+        carrera = Carrera.objects.create(nombre='Carrera Calendario', codigo='CAL01', duracion_anos=5)
+        aula = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
+        corta = Aula.objects.create(ubicacion='Bloque IV', planta='', nombre='Aula 7')
+        for nombre, aula_b, inicio, fin in (('Larga', aula, datetime.time(8), datetime.time(10)),
+                                            ('Corta', corta, datetime.time(14), datetime.time(14, 30))):
+            m = Materia.objects.create(plan=_plan(carrera), nombre=nombre, ano=1, cuatrimestre=1)
+            h = Horario.objects.create(materia=m, primer_dia_actividades=datetime.date(2026, 3, 9))
+            HorarioBloque.objects.create(horario=h, dia_semana='lunes', hora_inicio=inicio, hora_fin=fin, aula=aula_b)
+        resp = self.client.get(reverse('carrera_detail', args=[carrera.pk]), {'ano': 1})
+        html = resp.content.decode()
+        self.assertIn('<div class="cal-block-aula"><i class="bi bi-door-open"></i>Aula 36</div>', html)
+        self.assertIn('<div class="cal-block-lugar">Bloque I · Planta baja</div>', html)
+        self.assertIn('14:00–14:30 · <strong>Aula 7</strong>', html)  # bloque corto: al lado del horario
+        self.assertIn('Bloque I – Planta baja – Aula 36', html)       # completo al pasar el mouse

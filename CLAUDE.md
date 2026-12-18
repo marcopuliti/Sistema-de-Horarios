@@ -17,7 +17,11 @@ Spanish and in that voice. `ano` means *año* (year of the degree); `cuatrimestr
 - Python 3, Django ≥ 6, single app `horarios`, project package `config`
 - PostgreSQL via `dj-database-url` (`DATABASE_URL`); settings via `python-decouple` reading `.env`
 - Server-rendered templates + Bootstrap 5.3 / Bootstrap Icons **from CDN** (no JS build step);
-  the only local static file is `horarios/static/horarios/css/custom.css`
+  local static files are `horarios/static/horarios/css/custom.css` and the faculty logos in `horarios/static/horarios/img/`
+  (`logo_fcfmyn_{rojo,blanco,negro}.png` full logo, `emblema_fcfmyn_*.png` emblem only, `favicon.png`).
+- Brand colour is the FCFMyN red `#9f1d15` (`--fcfmyn-rojo` in `custom.css`). Bootstrap 5.3 compiles button, checkbox,
+  focus and table colours, so `custom.css` overrides their component variables (`--bs-btn-*`, `.form-check-input:checked`,
+  `.table-primary`, ...) and not just `--bs-primary`. Use `var(--fcfmyn-rojo)` instead of hard-coding blues in templates.
 - `openpyxl` (Excel export), `xhtml2pdf` (PDF export), `whitenoise` + `gunicorn` for deployment on Render
 
 ## Commands
@@ -103,6 +107,7 @@ PlanTransicion (OneToOne carrera; anio_aplicado)
 └── TransicionDictado (FK transicion; anio = calendar year; FK plan; dicta_ano_1..5) unique (transicion, anio, plan)
 BloqueIngreso (FK carrera; tipo 'matematica' | 'taller'; dia_semana; hora_inicio/fin; aula FK, nullable)
       — at most one 'taller' per carrera (conditional UniqueConstraint)
+ConsultaIngreso (dia_semana; hora_inicio/fin; aulas M2M→Aula) — consultation classes common to every carrera
 ```
 
 - **Materias belong to a plan, not to a carrera.** `Materia.carrera` and `Materia.carrera_id` are
@@ -183,8 +188,12 @@ change or add views:
   Matemática blocks as a list plus a weekly grid, and its single taller disciplinar. In the panel, `/panel/ingreso/` shows the
   status per carrera and `/panel/ingreso/<id>/<matematica|taller>/` edits the blocks (`ingreso_editar`). It reuses
   `_bloque_row.html` and `_aula_cascada_js.html` with prefix `bloques`, and `data-max="1"` caps the taller at one row.
-  Saving Matemática can copy the same blocks to other carreras (`copiar_a`). `aula_vincular` and the pending
-  classroom list also cover `BloqueIngreso`.
+  Saving Matemática can copy the same blocks to other carreras (`copiar_a`). **Consultation classes** (`ConsultaIngreso`)
+  are not tied to a carrera: every `/ingreso/<id>/` page lists them with all their classrooms and adds them to
+  the weekly grid ("Clase de consulta", "N aulas", with the full list in the block's `detalle` tooltip). Admin or `ingreso`
+  manage them at `/panel/ingreso/consultas/` (`consulta_*` views, `ConsultaIngresoForm`: classroom checkboxes grouped by
+  building, plus optional free-text fields for one new classroom, proposed through `Aula.buscar_o_proponer`). `aula_vincular`
+  and the pending classroom list also cover `BloqueIngreso` and `ConsultaIngreso.aulas`.
 - **Proposed classrooms**: any panel user can propose a new building, floor or classroom from the schedule
   form. If the user isn't an admin, the classroom is created with `aprobada=False` and the horario uses it right
   away. Admins review proposals at `/panel/aulas/pendientes/` (`aula_pendiente_list`): `aula_aceptar` sets
@@ -223,6 +232,9 @@ change or add views:
   selected year, default plan first (`Carrera.plan_a_mostrar()`). Carreras have at most two plans. All
   columns share one time range so rows line up, and with two columns the template adds `cal-compacto`
   (narrower days, side by side from `xl`, stacked below that). `aula_detail` still has its own copy of the logic.
+  Inside a block the classroom has its own line (`cal-block-aula`, door icon plus `aula.nombre`), with `aula.lugar`
+  ("Bloque I · Planta baja") below it when the block is at least 69 px tall. Blocks under 54 px put the classroom name next to the
+  time. The full `str(aula)` stays in the tooltip.
 - `aula_detail` merges blocks with the same day, time and materia name (the same course
   listed under several careers) into one entry.
 - Reports have three variants each (HTML, `/excel/`, `/pdf/`) built from a shared `_datos_*()`

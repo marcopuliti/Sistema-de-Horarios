@@ -6,7 +6,7 @@ from django.db.models import Count
 
 from .models import (
     Aula, Carrera, DirectorCarrera, Horario, HorarioBloque, Materia,
-    PlanEstudio, PlanTransicion, TransicionDictado, BloqueIngreso,
+    PlanEstudio, PlanTransicion, TransicionDictado, BloqueIngreso, ConsultaIngreso,
 )
 
 admin.site.site_header = "Sistema de Horarios – Administración"
@@ -350,3 +350,17 @@ class BloqueIngresoAdmin(admin.ModelAdmin):
     list_filter = ('tipo', 'carrera')
     list_select_related = ('carrera', 'aula')
     autocomplete_fields = ('carrera', 'aula')
+
+
+@admin.register(ConsultaIngreso)
+class ConsultaIngresoAdmin(admin.ModelAdmin):
+    """Más cómodo desde el panel (/panel/ingreso/consultas/)."""
+    list_display = ('__str__', 'dia_semana', 'hora_inicio', 'hora_fin', 'cantidad_aulas')
+    filter_horizontal = ('aulas',)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_n_aulas=Count('aulas'))
+
+    @admin.display(description='Aulas', ordering='_n_aulas')
+    def cantidad_aulas(self, obj):
+        return obj._n_aulas

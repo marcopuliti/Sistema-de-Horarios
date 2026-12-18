@@ -175,6 +175,11 @@ class Aula(models.Model):
         partes.append(self.nombre)
         return ' – '.join(partes)
 
+    @property
+    def lugar(self):
+        """Edificio y planta, para mostrar debajo del nombre del aula: 'Bloque I · Planta baja'."""
+        return ' · '.join(p for p in (self.ubicacion, self.planta) if p)
+
     @classmethod
     def buscar_o_proponer(cls, edificio, planta, nombre, usuario=None):
         """Devuelve el aula que coincide (sin importar mayúsculas ni acentos) o crea una nueva.
@@ -359,3 +364,21 @@ class BloqueIngreso(models.Model):
     def __str__(self):
         return (f"{self.carrera.codigo} · {self.get_tipo_display()} · "
                 f"{self.get_dia_semana_display()} {self.hora_inicio:%H:%M}–{self.hora_fin:%H:%M}")
+
+
+class ConsultaIngreso(models.Model):
+    """Clase de consulta del ingreso. Es común a todas las carreras (se muestra en el horario de
+    ingreso de cada una) y se dicta en varias aulas a la vez. La carga Coordinación de ingreso."""
+
+    dia_semana  = models.CharField(max_length=10, choices=HorarioBloque.DIA_CHOICES, verbose_name='Día')
+    hora_inicio = models.TimeField(verbose_name='Hora inicio')
+    hora_fin    = models.TimeField(verbose_name='Hora fin')
+    aulas       = models.ManyToManyField(Aula, blank=True, related_name='consultas_ingreso', verbose_name='Aulas')
+
+    class Meta:
+        ordering = ['dia_semana', 'hora_inicio']
+        verbose_name = 'Clase de consulta de ingreso'
+        verbose_name_plural = 'Clases de consulta de ingreso'
+
+    def __str__(self):
+        return f"Consulta · {self.get_dia_semana_display()} {self.hora_inicio:%H:%M}–{self.hora_fin:%H:%M}"

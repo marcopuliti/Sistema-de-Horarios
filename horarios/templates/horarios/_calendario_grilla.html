@@ -15,10 +15,13 @@
             {% for t in cal.time_labels %}<div class="cal-gridline" style="top:{{ t.top }}px;"></div>{% endfor %}
             {% for b in dia.bloques %}
               <div class="cal-block {{ b.color }}" style="top:{{ b.top }}px; height:{{ b.height }}px;"
-                   title="{{ b.materia }}{% if b.aula %} | {{ b.aula }}{% endif %}">
+                   title="{{ b.materia }}{% if b.detalle %} | {{ b.detalle }}{% elif b.aula %} | {{ b.aula }}{% endif %}">
                 <div class="cal-block-name">{{ b.materia }}</div>
                 <div class="cal-block-meta">{{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}</div>
-                {% if b.aula and b.height > 46 %}<div class="cal-block-meta">{{ b.aula }}</div>{% endif %}
+                {% if b.aula %}
+                  <div class="cal-block-aula"><i class="bi bi-door-open"></i>{% if b.aula.nombre %}{{ b.aula.nombre }}{% else %}{{ b.aula }}{% endif %}</div>
+                  {% if b.aula.lugar and b.height >= 69 %}<div class="cal-block-lugar">{{ b.aula.lugar }}</div>{% endif %}
+                {% endif %}
               </div>
             {% endfor %}
           </div>

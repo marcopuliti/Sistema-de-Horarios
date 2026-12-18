@@ -44,9 +44,32 @@
       </li>
     {% endfor %}
   </ul>
-  {% if calendario %}{% include "horarios/_calendario_grilla.html" with cal=calendario %}{% endif %}
 {% else %}
   <div class="alert alert-info"><i class="bi bi-info-circle"></i> Los horarios del curso de Matemática todavía no están cargados.</div>
+{% endif %}
+
+<!-- Clases de consulta: comunes a todas las carreras -->
+<h2 class="h4 mb-1 mt-4"><i class="bi bi-chat-square-text"></i> Clases de consulta</h2>
+<p class="text-muted small mb-3">Abiertas a ingresantes de todas las carreras. Podés ir a cualquiera de las aulas indicadas.</p>
+{% if consultas %}
+  <ul class="list-group shadow-sm mb-4" style="max-width: 760px;">
+    {% for c in consultas %}
+      <li class="list-group-item">
+        <div class="fw-semibold">{{ c.get_dia_semana_display }} · {{ c.hora_inicio|time:"H:i" }}–{{ c.hora_fin|time:"H:i" }}</div>
+        <div class="small text-muted">
+          {% for a in c.aulas.all %}<i class="bi bi-door-open"></i> {{ a }}{% if not forloop.last %}<br>{% endif %}
+          {% empty %}Aulas a confirmar{% endfor %}
+        </div>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <div class="alert alert-light border small">Todavía no hay clases de consulta cargadas.</div>
+{% endif %}
+
+{% if calendario %}
+  <h2 class="h5 mt-4 mb-3"><i class="bi bi-calendar-week"></i> Semana completa</h2>
+  {% include "horarios/_calendario_grilla.html" with cal=calendario %}
 {% endif %}
 
 <div class="mt-4">

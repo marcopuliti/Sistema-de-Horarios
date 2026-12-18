@@ -1,15 +1,76 @@
+/* ── Colores institucionales (logo FCFMyN) ────────────────────────────────
+   Bootstrap 5.3 compila el color de botones, casillas, foco, etc.; por eso se
+   redefinen sus variables además de --bs-primary. */
 :root {
-  --bs-primary: #003366;
-  --bs-primary-rgb: 0, 51, 102;
+  --fcfmyn-rojo:          #9f1d15;
+  --fcfmyn-rojo-oscuro:   #7f170f;
+  --fcfmyn-rojo-profundo: #5c100b;
+  --fcfmyn-rojo-claro:    #f8e7e5;
+  --fcfmyn-rojo-borde:    #e3b3ae;
+  --fcfmyn-gris:          #1d1d1b;
+
+  --bs-primary: var(--fcfmyn-rojo);
+  --bs-primary-rgb: 159, 29, 21;
+  --bs-primary-text-emphasis: var(--fcfmyn-rojo-profundo);
+  --bs-primary-bg-subtle: var(--fcfmyn-rojo-claro);
+  --bs-primary-border-subtle: var(--fcfmyn-rojo-borde);
+  --bs-link-color: var(--fcfmyn-rojo);
+  --bs-link-color-rgb: 159, 29, 21;
+  --bs-link-hover-color: var(--fcfmyn-rojo-oscuro);
+  --bs-link-hover-color-rgb: 127, 23, 15;
+  --bs-focus-ring-color: rgba(159, 29, 21, .25);
 }
 
-.bg-primary { background-color: var(--bs-primary) !important; }
-.btn-primary { background-color: var(--bs-primary); border-color: var(--bs-primary); }
-.btn-primary:hover { background-color: #002244; border-color: #002244; }
-.btn-outline-primary { color: var(--bs-primary); border-color: var(--bs-primary); }
-.btn-outline-primary:hover { background-color: var(--bs-primary); }
-.text-primary { color: var(--bs-primary) !important; }
-.nav-tabs .nav-link.active { color: var(--bs-primary); border-bottom-color: var(--bs-primary); }
+.btn-primary {
+  --bs-btn-bg: var(--fcfmyn-rojo);
+  --bs-btn-border-color: var(--fcfmyn-rojo);
+  --bs-btn-hover-bg: var(--fcfmyn-rojo-oscuro);
+  --bs-btn-hover-border-color: var(--fcfmyn-rojo-oscuro);
+  --bs-btn-active-bg: var(--fcfmyn-rojo-profundo);
+  --bs-btn-active-border-color: var(--fcfmyn-rojo-profundo);
+  --bs-btn-disabled-bg: var(--fcfmyn-rojo);
+  --bs-btn-disabled-border-color: var(--fcfmyn-rojo);
+  --bs-btn-focus-shadow-rgb: 159, 29, 21;
+}
+.btn-outline-primary {
+  --bs-btn-color: var(--fcfmyn-rojo);
+  --bs-btn-border-color: var(--fcfmyn-rojo);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--fcfmyn-rojo);
+  --bs-btn-hover-border-color: var(--fcfmyn-rojo);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--fcfmyn-rojo-oscuro);
+  --bs-btn-active-border-color: var(--fcfmyn-rojo-oscuro);
+  --bs-btn-disabled-color: var(--fcfmyn-rojo);
+  --bs-btn-disabled-border-color: var(--fcfmyn-rojo);
+  --bs-btn-focus-shadow-rgb: 159, 29, 21;
+}
+.form-check-input:checked { background-color: var(--fcfmyn-rojo); border-color: var(--fcfmyn-rojo); }
+.form-check-input:indeterminate { background-color: var(--fcfmyn-rojo); border-color: var(--fcfmyn-rojo); }
+.form-control:focus, .form-select:focus, .form-check-input:focus {
+  border-color: var(--fcfmyn-rojo-borde);
+  box-shadow: 0 0 0 .25rem rgba(159, 29, 21, .2);
+}
+.dropdown-menu { --bs-dropdown-link-active-bg: var(--fcfmyn-rojo); }
+.nav-pills { --bs-nav-pills-link-active-bg: var(--fcfmyn-rojo); }
+.nav-tabs .nav-link { color: var(--fcfmyn-gris); }
+.nav-tabs .nav-link.active { color: var(--fcfmyn-rojo); border-bottom-color: transparent; font-weight: 600; }
+.table-primary {
+  --bs-table-bg: var(--fcfmyn-rojo-claro);
+  --bs-table-border-color: var(--fcfmyn-rojo-borde);
+  --bs-table-color: var(--fcfmyn-gris);
+}
+.table-dark {
+  --bs-table-bg: var(--fcfmyn-gris);
+  --bs-table-border-color: #3a3a37;
+}
+
+/* Barra de navegación y pie con el logo */
+.navbar.bg-primary { background-color: var(--fcfmyn-rojo) !important; }
+.navbar-emblema { height: 38px; width: auto; }
+.navbar-subtitulo { font-size: .72rem; font-weight: 400; opacity: .8; letter-spacing: .04em; }
+.footer { background-color: #fff; }
+.footer-logo { height: 64px; width: auto; }
 
 /* Cards de carrera */
 .career-card {

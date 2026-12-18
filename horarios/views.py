@@ -7,13 +7,13 @@ from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.contrib.auth.models import User
 from django.db.models import Count, Prefetch, Q
 from .models import (
-    Carrera, Materia, Horario, HorarioBloque, Aula, PlanEstudio, PlanTransicion, TransicionDictado, BloqueIngreso,
+    Carrera, Materia, Horario, HorarioBloque, Aula, PlanEstudio, PlanTransicion, TransicionDictado, BloqueIngreso, ConsultaIngreso,
     q_materias_en_dictado,
 )
 from .transicion import aplicar_planes_de_transicion, anio_actual, fila_vigente
 from .forms import (
     CarreraForm, MateriaForm, HorarioForm, HorarioBloqueFormSet, AulaForm, PlanEstudioForm,
-    HorarioFiltroForm, bloques_ingreso_formset,
+    HorarioFiltroForm, bloques_ingreso_formset, ConsultaIngresoForm,
     UsuarioCrearForm, UsuarioEditarForm, CambiarPasswordForm,
 )
 from .middleware import SESSION_DEBE_CAMBIAR_PASSWORD
@@ -330,13 +330,22 @@ def carrera_detail(request, pk):
 
 # ─── Ingreso ──────────────────────────────────────────────────────────────────
 
-def _calendario_ingreso(bloques):
-    """Arma la grilla semanal (mismo formato que el calendario de carrera) para bloques de ingreso."""
+def _calendario_ingreso(bloques, consultas=()):
+    """Arma la grilla semanal (mismo formato que el calendario de carrera) para los bloques de
+    ingreso de una carrera y las clases de consulta (comunes a todas)."""
     bloques_por_dia = {}
     for b in bloques:
         bloques_por_dia.setdefault(b.dia_semana, []).append({
             'materia': b.get_tipo_display(), 'docente': '', 'aula': b.aula,
             'hora_inicio': b.hora_inicio, 'hora_fin': b.hora_fin,
+        })
+    for c in consultas:
+        aulas = list(c.aulas.all())
+        bloques_por_dia.setdefault(c.dia_semana, []).append({
+            'materia': 'Clase de consulta', 'docente': '',
+            'aula': f'{len(aulas)} aula{"s" if len(aulas) != 1 else ""}' if aulas else '',
+            'detalle': ', '.join(str(a) for a in aulas),
+            'hora_inicio': c.hora_inicio, 'hora_fin': c.hora_fin,
         })
     todos = [b for lista in bloques_por_dia.values() for b in lista]
     if not todos:
@@ -367,12 +376,76 @@ def ingreso_carrera(request, pk):
     bloques = list(carrera.bloques_ingreso.select_related('aula'))
     matematica = [b for b in bloques if b.tipo == BloqueIngreso.MATEMATICA]
     taller = next((b for b in bloques if b.tipo == BloqueIngreso.TALLER), None)
+    consultas = _consultas_ordenadas()
     return render(request, 'horarios/ingreso_carrera.html', {
         'carrera': carrera,
         'matematica': sorted(matematica, key=lambda b: (DIA_ORDER.get(b.dia_semana, 99), b.hora_inicio)),
-        'calendario': _calendario_ingreso(matematica),
+        'consultas': consultas,
+        'calendario': _calendario_ingreso(matematica, consultas),
         'taller': taller,
     })
+
+
+def _consultas_ordenadas():
+    consultas = ConsultaIngreso.objects.prefetch_related('aulas')
+    return sorted(consultas, key=lambda c: (DIA_ORDER.get(c.dia_semana, 99), c.hora_inicio))
+
+
+def _puede_coordinar_ingreso(user):
+    return is_admin(user) or is_coordinador_ingreso(user)
+
+
+@panel_required
+def consulta_list(request):
+    if not _puede_coordinar_ingreso(request.user):
+        return HttpResponseForbidden('Solo Coordinación de ingreso carga las clases de consulta.')
+    return render(request, 'horarios/admin_panel/ingreso/consultas.html', {'consultas': _consultas_ordenadas()})
+
+
+def _consulta_form(request, consulta=None):
+    if not _puede_coordinar_ingreso(request.user):
+        return HttpResponseForbidden('Solo Coordinación de ingreso carga las clases de consulta.')
+    form = ConsultaIngresoForm(request.POST or None, instance=consulta, usuario=request.user)
+    if form.is_valid():
+        consulta = form.save()
+        messages.success(request, f'{consulta} guardada. Se muestra en el horario de ingreso de todas las carreras.')
+        nuevas = [a for a in consulta.aulas.all() if not a.aprobada]
+        if form._aula_nueva and nuevas:
+            messages.info(request, 'El aula nueva quedó registrada para que la revise un administrador; '
+                                   'mientras tanto se muestra igual.')
+        return redirect('consulta_list')
+    seleccion = {str(v) for v in (form['aulas'].value() or [])}
+    grupos = {}
+    for aula in Aula.objects.all():
+        grupos.setdefault(aula.ubicacion, []).append({'aula': aula, 'marcada': str(aula.pk) in seleccion})
+    return render(request, 'horarios/admin_panel/ingreso/consulta_form.html', {
+        'form': form,
+        'object': consulta,
+        'grupos_aulas': sorted(grupos.items()),
+        **_sugerencias_aula(),
+    })
+
+
+@panel_required
+def consulta_crear(request):
+    return _consulta_form(request)
+
+
+@panel_required
+def consulta_editar(request, pk):
+    return _consulta_form(request, get_object_or_404(ConsultaIngreso, pk=pk))
+
+
+@panel_required
+def consulta_eliminar(request, pk):
+    if not _puede_coordinar_ingreso(request.user):
+        return HttpResponseForbidden('Solo Coordinación de ingreso carga las clases de consulta.')
+    consulta = get_object_or_404(ConsultaIngreso, pk=pk)
+    if request.method == 'POST':
+        nombre = str(consulta)
+        consulta.delete()
+        messages.success(request, f'{nombre} eliminada.')
+    return redirect('consulta_list')
 
 
 def _estado_ingreso(carreras):
@@ -396,6 +469,7 @@ def ingreso_panel(request):
     return render(request, 'horarios/admin_panel/ingreso/list.html', {
         'carreras': _estado_ingreso(carreras),
         'puede_matematica': is_admin(user) or is_coordinador_ingreso(user),
+        'consultas': _consultas_ordenadas(),
         'es_admin': is_admin(user),
         'es_director': is_director(user),
     })
@@ -476,6 +550,7 @@ def panel_dashboard(request):
             'is_admin_user': False,
             'is_ingreso_user': True,
             'carreras_ingreso': _estado_ingreso(Carrera.objects.all()),
+            'n_consultas': ConsultaIngreso.objects.count(),
         }
     else:  # director (el decorador no deja entrar a nadie más)
         carreras = list(Carrera.objects.filter(directores__usuario=user).order_by('nombre'))
@@ -1102,6 +1177,8 @@ def aula_pendiente_list(request):
             f"Ingreso · {b.get_tipo_display()} ({b.carrera.codigo}) – "
             f"{b.get_dia_semana_display()} {b.hora_inicio:%H:%M}–{b.hora_fin:%H:%M}"
             for b in aula.bloques_ingreso.select_related('carrera')
+        ] + [
+            f"Ingreso · {c} (todas las carreras)" for c in aula.consultas_ingreso.all()
         ]
         aula.n_bloques = len(aula.usos)
     return render(request, 'horarios/admin_panel/aula/pendientes.html', {
@@ -1132,6 +1209,9 @@ def aula_vincular(request, pk):
             with transaction.atomic():
                 n = HorarioBloque.objects.filter(aula=aula).update(aula=destino)
                 n += BloqueIngreso.objects.filter(aula=aula).update(aula=destino)
+                for consulta in aula.consultas_ingreso.all():
+                    consulta.aulas.add(destino)
+                    n += 1
                 propuesta = str(aula)
                 aula.delete()
             messages.success(request, f'"{propuesta}" se vinculó con "{destino}" '

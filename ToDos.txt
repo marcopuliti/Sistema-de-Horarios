@@ -1,4 +1,2 @@
-1- Buscador que no distinga acentos.
-2- Sistema de notificaciones por email.
-4- Agregar el logo de la facultad y cambiar los colores acorde al mismo.
-
+1- Sistema de notificaciones por email.
+2- Quiero guardar un archivo en un pendrive para colocoar en un televisor que esta en la facultad que muestre los horarios del curso de ingreso que se genere a partir de la informacion cargada en esta pagina, un listado con carreras aulas y horarios del curso de ingreso en matematica.

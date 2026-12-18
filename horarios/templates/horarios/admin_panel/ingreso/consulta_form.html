@@ -1,0 +1,86 @@
+{% extends 'horarios/base.html' %}
+{% block title %}{% if object %}Editar{% else %}Nueva{% endif %} clase de consulta – Ingreso{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'panel_dashboard' %}">Panel</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'consulta_list' %}">Clases de consulta</a></li>
+    <li class="breadcrumb-item active">{% if object %}Editar{% else %}Nueva{% endif %}</li>
+  </ol>
+</nav>
+
+<h1 class="h2 mb-1"><i class="bi bi-chat-square-text"></i> {% if object %}Editar{% else %}Nueva{% endif %} clase de consulta</h1>
+<p class="text-muted mb-4">Se muestra en el horario de ingreso de todas las carreras.</p>
+
+<form method="post">
+  {% csrf_token %}
+  <div class="row g-4">
+    <div class="col-lg-4">
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold bg-light"><i class="bi bi-calendar-week"></i> Día y horario</div>
+        <div class="card-body">
+          {% for field in form %}
+            {% if field.name in 'dia_semana hora_inicio hora_fin' %}
+              <div class="mb-3">
+                <label for="{{ field.id_for_label }}" class="form-label fw-semibold">{{ field.label }} <span class="text-danger">*</span></label>
+                {{ field }}
+                {% if field.errors %}<div class="text-danger small mt-1">{{ field.errors|join:" " }}</div>{% endif %}
+              </div>
+            {% endif %}
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-8">
+      <div class="card shadow-sm mb-3">
+        <div class="card-header fw-semibold bg-light"><i class="bi bi-door-open"></i> Aulas disponibles</div>
+        <div class="card-body" style="max-height: 420px; overflow-y: auto;">
+          {% for edificio, aulas in grupos_aulas %}
+            <div class="fw-semibold small text-muted mt-2">{{ edificio }}</div>
+            <div class="row row-cols-1 row-cols-md-2 g-1">
+              {% for item in aulas %}
+                <div class="col"><div class="form-check">
+                  <input class="form-check-input" type="checkbox" name="aulas" value="{{ item.aula.pk }}"
+                         id="aula_{{ item.aula.pk }}" {% if item.marcada %}checked{% endif %}>
+                  <label class="form-check-label small" for="aula_{{ item.aula.pk }}">
+                    {{ item.aula.planta|default:"Sin planta" }} – {{ item.aula.nombre }}
+                    {% if not item.aula.aprobada %}<span class="badge bg-warning text-dark">para revisar</span>{% endif %}
+                  </label>
+                </div></div>
+              {% endfor %}
+            </div>
+          {% empty %}<p class="text-muted mb-0">No hay aulas cargadas.</p>{% endfor %}
+          {% if form.aulas.errors %}<div class="text-danger small mt-2">{{ form.aulas.errors|join:" " }}</div>{% endif %}
+        </div>
+      </div>
+
+      <div class="card shadow-sm">
+        <div class="card-header fw-semibold bg-light"><i class="bi bi-plus-lg"></i> ¿Falta un aula? Escribila (opcional)</div>
+        <div class="card-body">
+          <div class="row g-2">
+            {% for field in form %}
+              {% if field.name in 'aula_nueva_edificio aula_nueva_planta aula_nueva_nombre' %}
+                <div class="col-md-4">
+                  <label for="{{ field.id_for_label }}" class="form-label small">{{ field.label }}</label>
+                  {{ field }}
+                  {% if field.errors %}<div class="text-danger small">{{ field.errors|join:" " }}</div>{% endif %}
+                </div>
+              {% endif %}
+            {% endfor %}
+          </div>
+          <datalist id="edificios-existentes">{% for e in edificios %}<option value="{{ e }}">{% endfor %}</datalist>
+          <datalist id="plantas-existentes">{% for p in plantas %}<option value="{{ p }}">{% endfor %}</datalist>
+          <p class="small text-muted mt-2 mb-0">Se agrega a esta clase y queda registrada para que un administrador la revise.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="d-flex gap-2 mt-4">
+    <button type="submit" class="btn btn-success"><i class="bi bi-check-lg"></i> Guardar</button>
+    <a href="{% url 'consulta_list' %}" class="btn btn-secondary"><i class="bi bi-x"></i> Cancelar</a>
+  </div>
+</form>
+{% endblock %}

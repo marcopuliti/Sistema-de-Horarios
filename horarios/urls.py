@@ -35,6 +35,10 @@ urlpatterns = [
 
     # Ingreso: curso de Matemática (Coordinación de ingreso) y taller disciplinar (directores)
     path('panel/ingreso/', views.ingreso_panel, name='ingreso_panel'),
+    path('panel/ingreso/consultas/', views.consulta_list, name='consulta_list'),
+    path('panel/ingreso/consultas/nueva/', views.consulta_crear, name='consulta_crear'),
+    path('panel/ingreso/consultas/<int:pk>/editar/', views.consulta_editar, name='consulta_editar'),
+    path('panel/ingreso/consultas/<int:pk>/eliminar/', views.consulta_eliminar, name='consulta_eliminar'),
     path('panel/ingreso/<int:pk>/<str:tipo>/', views.ingreso_editar, name='ingreso_editar'),
 
     # Planes de estudios (solo admin)

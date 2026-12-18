@@ -36,6 +36,12 @@
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-block-meta { opacity: .75;
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Aula: en su propia línea, bien visible; edificio y planta debajo, más chico */
+.cal-block-aula { font-weight: 600; margin-top: 1px;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-block-aula .bi { font-size: .9em; margin-right: 2px; }
+.cal-block-lugar { font-size: .9em; opacity: .8;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Paleta de colores */
 .cal-blue   { background:#dbeafe; border-color:#3b82f6; color:#1e40af; }
@@ -52,6 +58,6 @@
 .cal-compacto .cal-day-col { min-width: 78px; }
 .cal-compacto .cal-th-day  { font-size: .85rem; }
 .cal-compacto .cal-block   { font-size: 10.5px; padding: 3px 4px; }
-.plan-col-header { border-left: 4px solid #0d6efd; }
+.plan-col-header { border-left: 4px solid var(--fcfmyn-rojo); }
 .plan-col-header.otro-plan { border-left-color: #6c757d; }
 </style>

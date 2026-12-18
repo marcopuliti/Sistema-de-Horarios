@@ -2,7 +2,7 @@ from django import forms
 from django.forms import inlineformset_factory
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.models import User
-from .models import Carrera, Materia, Horario, HorarioBloque, Aula, DirectorCarrera, PlanEstudio, BloqueIngreso
+from .models import Carrera, Materia, Horario, HorarioBloque, Aula, DirectorCarrera, PlanEstudio, BloqueIngreso, ConsultaIngreso
 
 
 BS_INPUT = {'class': 'form-control'}
@@ -267,6 +267,55 @@ def bloques_ingreso_formset(tipo):
         Carrera, BloqueIngreso, form=BloqueIngresoForm, formset=_BloquesIngresoBaseFormSet,
         extra=1, can_delete=True, min_num=0, max_num=1 if taller else 1000, validate_max=taller,
     )
+
+
+class ConsultaIngresoForm(forms.ModelForm):
+    """Clase de consulta del ingreso: día, horario y varias aulas. Si falta un aula se puede
+    escribir una nueva (queda pendiente de revisión si no la carga un admin)."""
+
+    aula_nueva_edificio = forms.CharField(required=False, max_length=100, label='Edificio',
+                                          widget=forms.TextInput(attrs={**BS_INPUT, 'list': 'edificios-existentes'}))
+    aula_nueva_planta = forms.CharField(required=False, max_length=50, label='Planta',
+                                        widget=forms.TextInput(attrs={**BS_INPUT, 'list': 'plantas-existentes'}))
+    aula_nueva_nombre = forms.CharField(required=False, max_length=100, label='Aula',
+                                        widget=forms.TextInput(attrs=BS_INPUT))
+
+    class Meta:
+        model = ConsultaIngreso
+        fields = ['dia_semana', 'hora_inicio', 'hora_fin', 'aulas']
+        widgets = {
+            **_WIDGETS_BLOQUE,
+            'aulas': forms.CheckboxSelectMultiple,
+        }
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.usuario = usuario
+        self._aula_nueva = None
+        self.fields['aulas'].queryset = Aula.objects.all()
+        self.fields['aulas'].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        inicio, fin = cleaned.get('hora_inicio'), cleaned.get('hora_fin')
+        if inicio and fin and fin <= inicio:
+            self.add_error('hora_fin', 'La hora de fin tiene que ser posterior a la de inicio.')
+        edificio = (cleaned.get('aula_nueva_edificio') or '').strip()
+        planta = (cleaned.get('aula_nueva_planta') or '').strip()
+        nombre = (cleaned.get('aula_nueva_nombre') or '').strip()
+        if edificio or planta or nombre:
+            if not edificio:
+                self.add_error('aula_nueva_edificio', 'Escribí el edificio del aula nueva.')
+            if not nombre:
+                self.add_error('aula_nueva_nombre', 'Escribí el nombre del aula nueva.')
+            self._aula_nueva = (edificio, planta, nombre)
+        return cleaned
+
+    def save(self, commit=True):
+        consulta = super().save(commit=commit)
+        if commit and self._aula_nueva:
+            consulta.aulas.add(Aula.buscar_o_proponer(*self._aula_nueva, usuario=self.usuario))
+        return consulta
 
 
 ROL_CHOICES = [('director', 'Director de carrera'), ('ingreso', 'Coordinación de ingreso'),
