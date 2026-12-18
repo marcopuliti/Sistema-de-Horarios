@@ -102,22 +102,19 @@ class PlanEstudioForm(forms.ModelForm):
 class MateriaForm(forms.ModelForm):
     class Meta:
         model = Materia
-        fields = ['plan', 'nombre', 'codigo', 'docente', 'ano', 'cuatrimestre']
+        fields = ['plan', 'nombre', 'codigo', 'docente_nombre', 'docente_email', 'ano', 'cuatrimestre']
         widgets = {
             'plan':         forms.Select(attrs=BS_SELECT),
             'nombre':       forms.TextInput(attrs=BS_INPUT),
             'codigo':       forms.TextInput(attrs=BS_INPUT),
-            'docente':      forms.Select(attrs=BS_SELECT),
+            'docente_nombre': forms.TextInput(attrs=BS_INPUT),
+            'docente_email':  forms.EmailInput(attrs=BS_INPUT),
             'ano':          forms.Select(attrs=BS_SELECT),
             'cuatrimestre': forms.Select(attrs=BS_SELECT),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # El docente es informativo (se muestra en los horarios)
-        self.fields['docente'].queryset = User.objects.filter(is_active=True).order_by(
-            'last_name', 'first_name', 'username')
-        self.fields['docente'].empty_label = '— Sin docente —'
         self.fields['plan'].queryset = PlanEstudio.objects.select_related('carrera').order_by(
             'carrera__nombre', 'codigo', 'pk'
         )
@@ -125,12 +122,37 @@ class MateriaForm(forms.ModelForm):
 
 
 class HorarioForm(forms.ModelForm):
+    """Datos generales del horario. El docente responsable y su email son de la materia: se
+    cargan acá para que el director los complete junto con el horario."""
+
+    docente_nombre = forms.CharField(
+        label='Docente responsable', required=False, max_length=150,
+        widget=forms.TextInput(attrs={**BS_INPUT, 'placeholder': 'Nombre y apellido'}),
+    )
+    docente_email = forms.EmailField(
+        label='Email de contacto del docente', required=False,
+        widget=forms.EmailInput(attrs={**BS_INPUT, 'placeholder': 'nombre@ejemplo.com'}),
+        help_text='Se muestra en el horario público para que los estudiantes puedan escribirle.',
+    )
+
     class Meta:
         model = Horario
         fields = ['primer_dia_actividades']
         widgets = {
             'primer_dia_actividades': forms.DateInput(attrs={**BS_INPUT, 'type': 'date'}, format='%Y-%m-%d'),
         }
+
+    def __init__(self, *args, materia=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if materia is not None:
+            self.fields['docente_nombre'].initial = materia.docente_nombre
+            self.fields['docente_email'].initial = materia.docente_email
+
+    def clean_docente_nombre(self):
+        return ' '.join((self.cleaned_data.get('docente_nombre') or '').split())
+
+    def clean_docente_email(self):
+        return (self.cleaned_data.get('docente_email') or '').strip().lower()
 
 
 class AulaForm(forms.ModelForm):

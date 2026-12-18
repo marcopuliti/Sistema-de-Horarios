@@ -27,13 +27,6 @@ from .decorators import (
 DIA_ORDER = {d: i for i, (d, _) in enumerate(HorarioBloque.DIA_CHOICES)}
 
 
-def _nombre_docente(user):
-    """Devuelve nombre completo o username del usuario, o '' si es None."""
-    if user is None:
-        return ''
-    return user.get_full_name() or user.username
-
-
 # ─── Cuenta propia ────────────────────────────────────────────────────────────
 
 class CambiarPasswordView(PasswordChangeView):
@@ -131,7 +124,7 @@ def aula_detail(request, pk):
     bloques = (
         HorarioBloque.objects
         .filter(aula=aula)
-        .select_related('horario__materia__docente')
+        .select_related('horario__materia')
         .order_by('dia_semana', 'hora_inicio')
     )
 
@@ -146,18 +139,18 @@ def aula_detail(request, pk):
                 'materia':     h.materia.nombre,
                 'hora_inicio': bloque.hora_inicio,
                 'hora_fin':    bloque.hora_fin,
-                '_docentes':   {h.materia.docente_id},
-                '_docente_obj': h.materia.docente,
+                '_docentes':   {h.materia.docente_nombre.strip().lower()},
+                '_docente_obj': h.materia.docente_nombre.strip(),
             }
         else:
-            merged[key]['_docentes'].add(h.materia.docente_id)
+            merged[key]['_docentes'].add(h.materia.docente_nombre.strip().lower())
 
     bloques_por_dia = {}
     for (dia, *_), entry in merged.items():
-        # Mostrar docente solo si todos los fusionados tienen el mismo (por ID)
-        docentes = entry['_docentes'] - {None}
+        # Mostrar docente solo si todos los fusionados tienen el mismo
+        docentes = entry['_docentes'] - {''}
         if len(docentes) == 1:
-            entry['docente'] = _nombre_docente(entry['_docente_obj'])
+            entry['docente'] = entry['_docente_obj']
         else:
             entry['docente'] = ''
         del entry['_docentes']
@@ -192,7 +185,8 @@ def _bloques_por_dia(horarios):
         for bloque in h.bloques.all():
             bloques_por_dia.setdefault(bloque.dia_semana, []).append({
                 'materia': h.materia.nombre,
-                'docente': _nombre_docente(h.materia.docente),
+                'docente': h.materia.docente_nombre,
+                'docente_email': h.materia.docente_email,
                 'aulas': [bloque.aula] if bloque.aula else [],
                 'primer_dia': h.primer_dia_actividades,
                 'hora_inicio': bloque.hora_inicio,
@@ -329,7 +323,7 @@ def carrera_detail(request, pk):
             materia__ano=ano,
             materia__cuatrimestre__in=[cuatrimestre, 3],
         )
-        .select_related('materia__docente', 'materia__plan')
+        .select_related('materia__plan')
         .prefetch_related('bloques')
     )
     por_plan = {p.pk: _bloques_por_dia([h for h in horarios if h.materia.plan_id == p.pk])
@@ -347,9 +341,11 @@ def carrera_detail(request, pk):
             'es_por_defecto': por_defecto is not None and plan.pk == por_defecto.pk,
             'horarios_agrupados': _posicionar(por_plan[plan.pk], min_min),
             'hay_bloques': any(por_plan[plan.pk].values()),
-            'primeros_dias': sorted(
-                [{'materia': h.materia.nombre, 'fecha': h.primer_dia_actividades} for h in horarios_plan],
-                key=lambda x: x['fecha'],
+            # Materias con su docente responsable, contacto e inicio de actividades
+            'materias': sorted(
+                [{'materia': h.materia.nombre, 'docente': h.materia.docente_nombre,
+                  'email': h.materia.docente_email, 'fecha': h.primer_dia_actividades} for h in horarios_plan],
+                key=lambda x: (x['fecha'], x['materia']),
             ),
         })
 
@@ -696,7 +692,7 @@ def horario_materia_list(request):
         cuatrimestre = filtro.cleaned_data.get('cuatrimestre')
 
         if carrera_sel:
-            qs = Materia.objects.filter(plan__carrera=carrera_sel).select_related('plan__carrera', 'docente')
+            qs = Materia.objects.filter(plan__carrera=carrera_sel).select_related('plan__carrera')
 
             if not admin:
                 ids_editables = Materia.objects.filter(filtro_materias_editables(user)).values_list('id', flat=True)
@@ -738,7 +734,7 @@ def horario_editar(request, materia_pk):
 
     form_kwargs = {'usuario': request.user}
     if request.method == 'POST':
-        form = HorarioForm(request.POST, instance=horario)
+        form = HorarioForm(request.POST, instance=horario, materia=materia)
         formset = HorarioBloqueFormSet(request.POST, instance=horario or Horario(materia=materia),
                                        form_kwargs=form_kwargs)
         # Se guarda todo junto o nada: antes el horario quedaba creado aunque los bloques fallaran
@@ -747,6 +743,9 @@ def horario_editar(request, materia_pk):
                 horario_obj = form.save(commit=False)
                 horario_obj.materia = materia
                 horario_obj.save()
+                materia.docente_nombre = form.cleaned_data['docente_nombre']
+                materia.docente_email = form.cleaned_data['docente_email']
+                materia.save(update_fields=['docente_nombre', 'docente_email'])
                 formset.instance = horario_obj
                 formset.save()
             messages.success(request, f'Horario de {materia.nombre} guardado.')
@@ -761,7 +760,7 @@ def horario_editar(request, materia_pk):
                 f"&ano={materia.ano}&cuatrimestre={materia.cuatrimestre}"
             )
     else:
-        form = HorarioForm(instance=horario)
+        form = HorarioForm(instance=horario, materia=materia)
         formset = HorarioBloqueFormSet(instance=horario or Horario(materia=materia), form_kwargs=form_kwargs)
 
     aulas = [
@@ -862,7 +861,7 @@ def materia_list_panel(request):
     carrera_id = request.GET.get('carrera', '')
     plan_id = request.GET.get('plan', '')
     carreras = Carrera.objects.all()
-    materias = Materia.objects.select_related('plan__carrera', 'docente').order_by(
+    materias = Materia.objects.select_related('plan__carrera').order_by(
         'plan__carrera__nombre', 'plan__codigo', 'ano', 'cuatrimestre', 'nombre'
     )
     planes = PlanEstudio.objects.none()
@@ -1149,7 +1148,7 @@ def _datos_aulas():
     bloques = (
         HorarioBloque.objects
         .exclude(aula__isnull=True)
-        .select_related('aula', 'horario__materia__plan__carrera', 'horario__materia__docente')
+        .select_related('aula', 'horario__materia__plan__carrera')
         .order_by('aula__ubicacion', 'aula__planta', 'aula__nombre', 'dia_semana', 'hora_inicio')
     )
     aulas_dict = defaultdict(lambda: {'aula_str': '', 'horas_semanales': 0.0, 'bloques': []})
@@ -1165,7 +1164,7 @@ def _datos_aulas():
             'hora_fin':    b.hora_fin,
             'materia':     b.horario.materia.nombre,
             'carrera':     b.horario.materia.carrera.nombre,
-            'docente':     _nombre_docente(b.horario.materia.docente),
+            'docente':     b.horario.materia.docente_nombre,
         })
     return [
         {'aula': d['aula_str'], 'horas_semanales': d['horas_semanales'], 'bloques': d['bloques']}
@@ -1190,9 +1189,9 @@ def _datos_conflictos():
         for i, a in enumerate(blist):
             for b in blist[i + 1:]:
                 # Ignorar superposición si ambas materias tienen el mismo docente
-                doc_a = a.horario.materia.docente_id
-                doc_b = b.horario.materia.docente_id
-                if doc_a and doc_b and doc_a == doc_b:
+                doc_a = a.horario.materia.docente_nombre.strip().lower()
+                doc_b = b.horario.materia.docente_nombre.strip().lower()
+                if doc_a and doc_a == doc_b:
                     continue
                 if a.hora_inicio < b.hora_fin and a.hora_fin > b.hora_inicio:
                     conflictos.append({
@@ -1495,7 +1494,7 @@ _XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetm
 _HORARIOS_COLUMNAS = [
     ('Cuatrimestre', 16), ('Materia', 45), ('Código', 12), ('Docente', 28),
     ('Día', 12), ('Hora inicio', 12), ('Hora fin', 12), ('Aula', 38),
-    ('Primer día de actividades', 24), ('Plan', 22),
+    ('Primer día de actividades', 24), ('Plan', 22), ('Email del docente', 32),
 ]
 _COL_PRIMER_DIA = 9  # columna con formato de fecha
 
@@ -1505,7 +1504,7 @@ def _bloques_horarios(carreras_ids):
     return (
         HorarioBloque.objects
         .filter(horario__materia__plan__carrera_id__in=carreras_ids)
-        .select_related('aula', 'horario__materia__plan', 'horario__materia__docente')
+        .select_related('aula', 'horario__materia__plan')
     )
 
 
@@ -1556,13 +1555,14 @@ def _workbook_horarios_carrera(carrera, bloques):
                 m.get_cuatrimestre_display(),
                 m.nombre,
                 m.codigo or '—',
-                _nombre_docente(m.docente) or '—',
+                m.docente_nombre or '—',
                 b.get_dia_semana_display(),
                 b.hora_inicio.strftime('%H:%M'),
                 b.hora_fin.strftime('%H:%M'),
                 str(b.aula) if b.aula else '—',
                 b.horario.primer_dia_actividades,
                 m.plan.nombre_corto,
+                m.docente_email or '',
             ])
             ws.cell(row=ws.max_row, column=_COL_PRIMER_DIA).number_format = 'DD/MM/YYYY'
         ws.auto_filter.ref = ws.dimensions

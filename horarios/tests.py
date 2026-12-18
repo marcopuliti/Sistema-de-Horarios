@@ -256,7 +256,7 @@ class DjangoAdminTests(TestCase):
         self.docente.groups.add(Group.objects.get(name='director'))
         DirectorCarrera.objects.create(usuario=self.docente, carrera=self.carrera)
         self.materia = Materia.objects.create(plan=_plan(self.carrera), nombre='Topología', ano=2,
-                                              cuatrimestre=1, docente=self.docente)
+                                              cuatrimestre=1, docente_nombre='Laura Gómez')
         aula = Aula.objects.create(ubicacion='Bloque II', planta='1° Piso', nombre='22')
         self.horario = Horario.objects.create(materia=self.materia, primer_dia_actividades=datetime.date(2026, 3, 9))
         HorarioBloque.objects.create(horario=self.horario, dia_semana='martes',
@@ -419,7 +419,7 @@ class PlanEstudioTests(TestCase):
 
         # El formulario de materia ofrece los planes y guarda la materia en el plan elegido
         resp = self.client.post(reverse('materia_create'), {
-            'plan': self.plan_nuevo.pk, 'nombre': 'Materia Panel', 'codigo': '', 'docente': '',
+            'plan': self.plan_nuevo.pk, 'nombre': 'Materia Panel', 'codigo': '', 'docente_nombre': '', 'docente_email': '',
             'ano': 2, 'cuatrimestre': 1,
         })
         self.assertRedirects(resp, reverse('materia_list_panel'))
@@ -1607,3 +1607,65 @@ class PantallasComisionesTests(TestCase):
         d = ImageDraw.Draw(Image.new('RGB', (10, 10)))
         self.assertEqual(_texto_aula(d, filas[0]['aula'], _fuente(30), 600), 'Aulas 51 / 57 / 58 · Bloque II')
         self.assertEqual(_texto_aula(d, filas[0]['aula'], _fuente(30), 300), 'Aulas 51 / 57 / 58')
+
+
+class DocenteResponsableTests(TestCase):
+    def setUp(self):
+        self.carrera = Carrera.objects.create(nombre='Carrera Docentes', codigo='DOC01')
+        self.materia = Materia.objects.create(plan=_plan(self.carrera), nombre='Álgebra I', ano=1, cuatrimestre=1)
+        self.director = User.objects.create_user('dir.doc', password='x')
+        self.director.groups.add(Group.objects.get(name='director'))
+        DirectorCarrera.objects.create(usuario=self.director, carrera=self.carrera)
+        self.url = reverse('horario_editar', args=[self.materia.pk])
+
+    def _post(self, **extra):
+        datos = {
+            'primer_dia_actividades': '2027-03-09',
+            'bloques-TOTAL_FORMS': '1', 'bloques-INITIAL_FORMS': '0',
+            'bloques-MIN_NUM_FORMS': '1', 'bloques-MAX_NUM_FORMS': '1000',
+            'bloques-0-dia_semana': 'lunes', 'bloques-0-hora_inicio': '08:00', 'bloques-0-hora_fin': '12:00',
+            **extra,
+        }
+        return self.client.post(self.url, datos)
+
+    def test_director_carga_docente_y_email_con_el_horario(self):
+        self.client.force_login(self.director)
+        resp = self.client.get(self.url)
+        self.assertContains(resp, 'Docente responsable')
+        self.assertContains(resp, 'Email de contacto del docente')
+
+        resp = self._post(docente_nombre='  Ana   Pérez ', docente_email='Ana.Perez@Example.com')
+        self.assertEqual(resp.status_code, 302)
+        self.materia.refresh_from_db()
+        self.assertEqual((self.materia.docente_nombre, self.materia.docente_email), ('Ana Pérez', 'ana.perez@example.com'))
+
+        # Al volver a editar, el formulario los trae cargados
+        resp = self.client.get(self.url)
+        self.assertEqual(resp.context['form']['docente_nombre'].value(), 'Ana Pérez')
+
+        # Email inválido: no guarda nada
+        resp = self._post(docente_nombre='Otro', docente_email='no-es-un-email')
+        self.assertEqual(resp.status_code, 200)
+        self.materia.refresh_from_db()
+        self.assertEqual(self.materia.docente_nombre, 'Ana Pérez')
+
+    def test_se_ve_en_el_calendario_publico(self):
+        self.client.force_login(self.director)
+        self._post(docente_nombre='Ana Pérez', docente_email='ana@example.com')
+        self.client.logout()
+        resp = self.client.get(reverse('carrera_detail', args=[self.carrera.pk]), {'ano': 1})
+        self.assertContains(resp, 'Docentes responsables e inicio de actividades')
+        self.assertContains(resp, 'href="mailto:ana@example.com"')
+        self.assertContains(resp, '<div class="cal-block-meta">Ana Pérez</div>')  # en el bloque (4 h: hay lugar)
+        self.assertContains(resp, '— Ana Pérez (ana@example.com)')                # al pasar el mouse
+
+        # También en el Excel por carrera
+        admin = User.objects.create_user('admin.doc', password='x')
+        admin.groups.add(Group.objects.get(name='admin'))
+        self.client.force_login(admin)
+        resp = self.client.get(reverse('reporte_horarios_carrera_excel', args=[self.carrera.pk]))
+        ws = openpyxl.load_workbook(io.BytesIO(resp.content))['1° Año']
+        encabezados = [c.value for c in ws[1]]
+        fila = [c.value for c in ws[2]]
+        self.assertEqual(fila[encabezados.index('Docente')], 'Ana Pérez')
+        self.assertEqual(fila[encabezados.index('Email del docente')], 'ana@example.com')

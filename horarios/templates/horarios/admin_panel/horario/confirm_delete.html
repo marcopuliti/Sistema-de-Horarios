@@ -21,7 +21,7 @@
       <span class="text-muted small">
         {{ materia.carrera.nombre }} · {{ materia.ano }}° año · {{ materia.get_cuatrimestre_display }}
       </span><br><br>
-      {% if materia.docente %}Docente: {{ materia.docente.get_full_name|default:materia.docente }}<br>{% endif %}
+      {% if materia.docente_nombre %}Docente: {{ materia.docente_nombre }}<br>{% endif %}
       {% if horario.aula %}Aula: {{ horario.aula }}<br>{% endif %}
       {% if horario.bloques.count %}
         {{ horario.bloques.count }} bloque{{ horario.bloques.count|pluralize }} de horario

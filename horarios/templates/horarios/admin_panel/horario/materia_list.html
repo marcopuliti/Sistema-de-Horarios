@@ -83,7 +83,7 @@
                 {% endif %}
               </td>
               <td class="text-muted small">
-                {{ materia.docente.get_full_name|default:materia.docente|default:"—" }}
+                {{ materia.docente_nombre|default:"—" }}
               </td>
               <td class="small">
                 {% if h %}

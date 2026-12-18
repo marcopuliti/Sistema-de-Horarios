@@ -211,18 +211,13 @@ class TieneHorarioFilter(admin.SimpleListFilter):
 
 @admin.register(Materia)
 class MateriaAdmin(admin.ModelAdmin):
-    list_display = ('nombre', 'codigo', 'get_docente', 'get_carrera', 'get_plan', 'ano', 'cuatrimestre', 'tiene_horario')
+    list_display = ('nombre', 'codigo', 'docente_nombre', 'get_carrera', 'get_plan', 'ano', 'cuatrimestre', 'tiene_horario')
     list_filter = (TieneHorarioFilter, 'plan__carrera', 'ano', 'cuatrimestre')
-    list_select_related = ('plan__carrera', 'docente', 'horario')
+    list_select_related = ('plan__carrera', 'horario')
     search_fields = ('nombre', 'codigo', 'plan__codigo', 'plan__carrera__nombre', 'plan__carrera__codigo',
-                     'docente__first_name', 'docente__last_name', 'docente__username', 'docente__email')
+                     'docente_nombre', 'docente_email')
     ordering = ('plan__carrera__nombre', 'ano', 'cuatrimestre', 'nombre')
     autocomplete_fields = ('plan',)
-    raw_id_fields = ('docente',)
-
-    @admin.display(description='Docente', ordering='docente__last_name')
-    def get_docente(self, obj):
-        return _nombre_usuario(obj.docente)
 
     @admin.display(description='Carrera', ordering='plan__carrera__nombre')
     def get_carrera(self, obj):
@@ -264,9 +259,9 @@ class AulaAdmin(admin.ModelAdmin):
 class HorarioAdmin(admin.ModelAdmin):
     list_display = ('materia', 'get_carrera', 'get_ano', 'get_docente', 'primer_dia_actividades', 'bloques_count')
     list_filter = ('materia__plan__carrera', 'materia__ano', 'materia__cuatrimestre')
-    list_select_related = ('materia__plan__carrera', 'materia__docente')
+    list_select_related = ('materia__plan__carrera',)
     search_fields = ('materia__nombre', 'materia__plan__carrera__nombre',
-                     'materia__docente__first_name', 'materia__docente__last_name', 'materia__docente__username')
+                     'materia__docente_nombre')
     date_hierarchy = 'primer_dia_actividades'
     autocomplete_fields = ('materia',)
     inlines = [HorarioBloqueInline]
@@ -274,9 +269,9 @@ class HorarioAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(_n_bloques=Count('bloques'))
 
-    @admin.display(description='Docente', ordering='materia__docente__last_name')
+    @admin.display(description='Docente', ordering='materia__docente_nombre')
     def get_docente(self, obj):
-        return _nombre_usuario(obj.materia.docente)
+        return obj.materia.docente_nombre or '—'
 
     @admin.display(description='Carrera', ordering='materia__plan__carrera__nombre')
     def get_carrera(self, obj):

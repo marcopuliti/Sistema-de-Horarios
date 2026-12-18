@@ -128,13 +128,10 @@ class Materia(models.Model):
     )
     nombre = models.CharField(max_length=200, verbose_name='Nombre')
     codigo = models.CharField(max_length=30, blank=True, verbose_name='Código')
-    docente = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True, blank=True,
-        related_name='materias_como_docente',
-        verbose_name='Docente',
-    )
+    # Docente responsable: texto libre (los docentes no son usuarios del sistema). Lo carga el
+    # director junto con el horario y se muestra en los calendarios.
+    docente_nombre = models.CharField(max_length=150, blank=True, verbose_name='Docente responsable')
+    docente_email = models.EmailField(blank=True, verbose_name='Email de contacto del docente')
     ano = models.PositiveSmallIntegerField(choices=ANO_CHOICES, verbose_name='Año')
     cuatrimestre = models.PositiveSmallIntegerField(
         choices=CUATRIMESTRE_CHOICES, verbose_name='Cuatrimestre'

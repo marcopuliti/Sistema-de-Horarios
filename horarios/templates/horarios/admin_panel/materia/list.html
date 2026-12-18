@@ -62,7 +62,7 @@
           <tr>
             <td class="fw-semibold">{{ m.nombre }}</td>
             <td class="text-muted small">{{ m.codigo|default:"—" }}</td>
-            <td>{{ m.docente.get_full_name|default:m.docente|default:"—" }}</td>
+            <td>{{ m.docente_nombre|default:"—" }}</td>
             <td>{{ m.carrera.nombre }}</td>
             <td class="small text-muted">{{ m.plan.nombre_corto }}</td>
             <td>{{ m.ano }}°</td>

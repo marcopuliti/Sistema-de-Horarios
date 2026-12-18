@@ -97,7 +97,7 @@ Never read or commit `.env`. `backup.sql` / `backup_neon.sql` are committed Post
 Carrera (codigo unique; plan_por_defecto FK→PlanEstudio, nullable, SET_NULL) — no duration of its own
 └── PlanEstudio (FK carrera, related_name 'planes'; duracion_anos 1–5; codigo blank OK, unique per carrera when non-empty;
                  dicta_ano_1..dicta_ano_5 booleans = years currently taught with this plan)
-    └── Materia (FK plan; ano 1–5; cuatrimestre 1|2|3=Anual; docente FK→User, nullable)
+    └── Materia (FK plan; ano 1–5; cuatrimestre 1|2|3=Anual; docente_nombre, docente_email — free text)
         └── Horario (OneToOne materia; primer_dia_actividades)
             └── HorarioBloque (FK horario; dia_semana lunes..sabado; hora_inicio/fin; aula FK→Aula, nullable)
 Aula (ubicacion = building, planta = floor, both free text; nombre; unique together;
@@ -224,7 +224,13 @@ change or add views:
   ignoring case and accents, so typing an existing classroom never creates a proposal. Migrations 0020–0021 turned the old
   building and floor codes (`bloque_ii`, `pb`) into free text ("Bloque II", "Planta baja").
 
-`Materia.docente` is informational only: it is shown in the schedules and set by admins in the materia form.
+The responsible teacher of a materia is free text (`Materia.docente_nombre`, `Materia.docente_email`); teachers are not users.
+Directors fill it in on the schedule form: `HorarioForm` has extra `docente_nombre`/`docente_email` fields, initialised from the
+materia and saved back onto it by `horario_editar`. Admins can also edit it in the materia form. It shows up in calendar blocks
+when there is room, in the tooltip with the email, in the "Docentes responsables e inicio de actividades" table under each
+calendar column (with a mailto link), and in the Excel exports. Migrations 0029–0030 replaced the old `Materia.docente` FK to
+`User` (copying name and email). The conflict report treats overlaps as the same class when the normalised `docente_nombre`
+matches.
 
 ## Code layout and conventions
 
@@ -283,5 +289,5 @@ change or add views:
   (code → plan URL). The README says there are 29 careers. Treat `actualizar_carreras` as the current source of durations.
 - `MIDDLEWARE` lists `SecurityMiddleware` twice. `requirements.txt` lists both `psycopg` and
   `psycopg2-binary`, and lists `python-decouple` twice.
-- The README is outdated: it still describes editor/manager roles and predates plans, classrooms, ingreso and reports.
+- Keep `README.md` (in Spanish, for whoever installs or maintains the system) in sync when roles, features or commands change.
 - `ToDos.txt` holds the backlog: accent-insensitive search, email notifications, classroom capacity.

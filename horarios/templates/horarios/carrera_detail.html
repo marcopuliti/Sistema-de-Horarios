@@ -69,19 +69,24 @@
       {% endif %}
     </div>
 
-    <!-- Primeros días de actividades -->
-    {% if col.primeros_dias %}
+    <!-- Materias: docente responsable, contacto e inicio de actividades -->
+    {% if col.materias %}
     <div class="card shadow-sm mb-3">
       <div class="card-header fw-semibold bg-light small">
-        <i class="bi bi-calendar-check"></i> Inicio de actividades
+        <i class="bi bi-person-video3"></i> Docentes responsables e inicio de actividades
       </div>
-      <div class="card-body p-0">
-        <table class="table table-sm table-hover mb-0">
+      <div class="card-body p-0 table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0 small">
+          <thead class="table-light">
+            <tr><th class="ps-3">Materia</th><th>Docente responsable</th><th>Contacto</th><th class="pe-3 text-end">Inicio</th></tr>
+          </thead>
           <tbody>
-            {% for item in col.primeros_dias %}
+            {% for item in col.materias %}
               <tr>
-                <td class="ps-3 py-2">{{ item.materia }}</td>
-                <td class="pe-3 py-2 text-muted text-end">{{ item.fecha|date:"l j \d\e F \d\e Y" }}</td>
+                <td class="ps-3 fw-semibold">{{ item.materia }}</td>
+                <td>{{ item.docente|default:"—" }}</td>
+                <td>{% if item.email %}<a href="mailto:{{ item.email }}"><i class="bi bi-envelope"></i> {{ item.email }}</a>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                <td class="pe-3 text-muted text-end text-nowrap">{{ item.fecha|date:"j \d\e F" }}</td>
               </tr>
             {% endfor %}
           </tbody>
@@ -118,7 +123,7 @@
                   {% for b in dia.bloques %}
                     <div class="cal-block {{ b.color }}"
                          style="top:{{ b.top }}px; height:{{ b.height }}px;{% if b.carriles > 1 %} left:calc({{ b.izq }}% + 2px); width:calc({{ b.ancho }}% - 4px); right:auto;{% endif %}"
-                         title="{{ b.materia }} ({{ col.plan.nombre_corto }}){% if b.docente %} — {{ b.docente }}{% endif %}{% if b.aulas_completas %} | {{ b.aulas_completas }}{% endif %}">
+                         title="{{ b.materia }} ({{ col.plan.nombre_corto }}){% if b.docente %} — {{ b.docente }}{% endif %}{% if b.docente_email %} ({{ b.docente_email }}){% endif %}{% if b.aulas_completas %} | {{ b.aulas_completas }}{% endif %}">
                       <div class="cal-block-name">{{ b.materia }}</div>
                       {% if b.aulas and b.height < 54 %}
                         {# Bloque corto: las aulas van al lado del horario para que no se pierdan #}
