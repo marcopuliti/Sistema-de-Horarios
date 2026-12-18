@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
@@ -45,7 +46,7 @@ class DirectorPorCarreraInline(admin.TabularInline):
 class PlanPorCarreraInline(admin.TabularInline):
     model = PlanEstudio
     extra = 0
-    fields = ('codigo', 'por_defecto', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5',
+    fields = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5',
               'cantidad_materias')
     readonly_fields = ('cantidad_materias',)
     verbose_name_plural = 'Planes de estudios'
@@ -130,13 +131,47 @@ class UsuarioAdmin(BaseUserAdmin):
 
 # ─── Estructura académica ─────────────────────────────────────────────────────
 
+class CarreraAdminForm(forms.ModelForm):
+    """En el selector de plan por defecto solo se ofrecen los planes de la propia carrera.
+    Lo usan tanto la ficha como la lista (list_editable)."""
+
+    class Meta:
+        model = Carrera
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        campo = self.fields.get('plan_por_defecto')
+        if campo is None:
+            return
+        campo.queryset = (PlanEstudio.objects.filter(carrera=self.instance).order_by('codigo', 'pk')
+                          if self.instance.pk else PlanEstudio.objects.none())
+        campo.label_from_instance = lambda plan: plan.nombre_corto
+        campo.empty_label = '— El más antiguo —'
+
+
 @admin.register(Carrera)
 class CarreraAdmin(admin.ModelAdmin):
-    list_display = ('nombre', 'codigo', 'duracion_anos', 'plan_count', 'materia_count', 'horario_count', 'get_directores')
+    form = CarreraAdminForm
+    list_display = ('nombre', 'codigo', 'plan_por_defecto', 'duracion_anos', 'plan_count', 'materia_count',
+                    'horario_count', 'get_directores')
+    list_editable = ('plan_por_defecto',)  # se asigna desde la lista con un selector por carrera
     list_filter = ('duracion_anos',)
     search_fields = ('nombre', 'codigo')
     ordering = ('nombre',)
     inlines = [PlanPorCarreraInline, DirectorPorCarreraInline]
+
+    def get_changelist_form(self, request, **kwargs):
+        # Django no usa `form` para la lista editable: hay que pasarlo para que cada fila
+        # ofrezca solo los planes de su carrera.
+        kwargs.setdefault('form', CarreraAdminForm)
+        return super().get_changelist_form(request, **kwargs)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == 'plan_por_defecto':
+            # Select simple, sin los botones de agregar/editar plan del admin
+            return db_field.formfield(widget=forms.Select)
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     def get_queryset(self, request):
         return (
@@ -168,12 +203,12 @@ class CarreraAdmin(admin.ModelAdmin):
 
 @admin.register(PlanEstudio)
 class PlanEstudioAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'carrera', 'codigo', 'por_defecto',
+    list_display = ('__str__', 'carrera', 'codigo', 'es_por_defecto',
                     'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5', 'materia_count')
-    # Código, plan por defecto y años en dictado se editan directo desde la lista
-    list_editable = ('codigo', 'por_defecto',
-                     'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
-    list_filter = ('carrera', 'por_defecto', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
+    # Código y años en dictado se editan directo desde la lista.
+    # El plan por defecto se elige en Carreras.
+    list_editable = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
+    list_filter = ('carrera', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
     list_select_related = ('carrera',)
     search_fields = ('codigo', 'carrera__nombre', 'carrera__codigo')
     autocomplete_fields = ('carrera',)
@@ -184,6 +219,10 @@ class PlanEstudioAdmin(admin.ModelAdmin):
     @admin.display(description='Materias', ordering='_n_materias')
     def materia_count(self, obj):
         return obj._n_materias
+
+    @admin.display(description='Por defecto', boolean=True)
+    def es_por_defecto(self, obj):
+        return obj.es_por_defecto
 
 
 class TieneHorarioFilter(admin.SimpleListFilter):

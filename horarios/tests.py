@@ -608,16 +608,40 @@ class AnosEnDictadoTests(TestCase):
         resp = self.client.get(url, {'ano': 1})
         self.assertContains(resp, 'A Primero')
         self.assertNotContains(resp, 'B Primero')
+        self.assertEqual([c['plan'] for c in resp.context['columnas']], [self.plan_a])
 
-        resp = self.client.get(url, {'ano': 2})  # se dicta con los dos planes
-        self.assertContains(resp, 'A Segundo')
-        self.assertContains(resp, 'B Segundo')
-        self.assertContains(resp, 'se dicta con más de un plan')
-        self.assertContains(resp, '(Plan A)')
+        # 2° se dicta con los dos planes: dos columnas, primero el plan por defecto
+        # (sin elegir, el más antiguo = A)
+        resp = self.client.get(url, {'ano': 2})
+        self.assertEqual([c['plan'] for c in resp.context['columnas']], [self.plan_a, self.plan_b])
+        self.assertTrue(resp.context['dos_columnas'])
+        html = resp.content.decode()
+        self.assertLess(html.index('A Segundo'), html.index('B Segundo'))
+        self.assertContains(resp, 'cal-compacto')
 
-        # Ningún plan dicta 5° → aviso
+        # Con B como plan por defecto, B pasa a la primera columna
+        self.carrera.plan_por_defecto = self.plan_b
+        self.carrera.save()
+        resp = self.client.get(url, {'ano': 2})
+        self.assertEqual([c['plan'] for c in resp.context['columnas']], [self.plan_b, self.plan_a])
+        html = resp.content.decode()
+        self.assertLess(html.index('B Segundo'), html.index('A Segundo'))
+
+        # 3°: solo B, en una columna, con su encabezado de plan
+        resp = self.client.get(url, {'ano': 3})
+        self.assertEqual([c['plan'] for c in resp.context['columnas']], [self.plan_b])
+        self.assertContains(resp, 'Plan B')
+        self.assertContains(resp, 'No hay horarios cargados')  # B Tercero no tiene horario
+
+        # Pestañas: solo años que se dictan; si nadie dicta 5°, desaparece
         PlanEstudio.objects.filter(pk=self.plan_b.pk).update(dicta_ano_5=False)
+        resp = self.client.get(url)
+        self.assertEqual([t['ano'] for t in resp.context['ano_tabs']], [1, 2, 3, 4])
+        self.assertEqual(resp.context['ano_tabs'][1]['planes'], ['Plan B', 'Plan A'])
         self.assertContains(self.client.get(url, {'ano': 5}), 'no se está dictando actualmente')
+
+        # Parámetros inválidos no rompen la página
+        self.assertEqual(self.client.get(url, {'ano': 'x', 'cuatrimestre': 'y'}).status_code, 200)
 
     def test_gestionar_horarios_y_reportes(self):
         self.client.force_login(self.director)
@@ -652,8 +676,10 @@ class PlanPorDefectoTests(TestCase):
     def setUp(self):
         self.carrera = Carrera.objects.create(nombre='Electrónica Default', codigo='DEF01', duracion_anos=5)
         self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
-        self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='13/08', por_defecto=True,
+        self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='13/08',
                                                 dicta_ano_4=False, dicta_ano_5=False)
+        self.carrera.plan_por_defecto = self.nuevo
+        self.carrera.save()
         Materia.objects.create(plan=self.viejo, nombre='Materia Plan Viejo', ano=1, cuatrimestre=1)
         Materia.objects.create(plan=self.nuevo, nombre='Materia Plan Nuevo', ano=1, cuatrimestre=1)
         self.otra = Carrera.objects.create(nombre='Otra Default', codigo='DEF02', duracion_anos=3)
@@ -679,15 +705,64 @@ class PlanPorDefectoTests(TestCase):
             self.assertContains(resp, 'Materia Plan Nuevo')
             self.assertNotContains(resp, 'Materia De Otra Carrera')
 
-    def test_un_solo_plan_por_defecto_y_respaldo(self):
-        self.viejo.por_defecto = True
-        self.viejo.save()
-        self.nuevo.refresh_from_db()
-        self.assertFalse(self.nuevo.por_defecto)
-        self.assertEqual(self.carrera.plan_por_defecto(), self.viejo)
+    def test_respaldo_y_validacion(self):
+        from django.core.exceptions import ValidationError
+        self.assertTrue(self.nuevo.es_por_defecto)
+        self.carrera.plan_por_defecto = None
+        self.carrera.save()
+        self.assertEqual(self.carrera.plan_a_mostrar(), self.viejo)  # sin elegir: el más antiguo
 
-        PlanEstudio.objects.filter(carrera=self.carrera).update(por_defecto=False)
-        self.assertEqual(self.carrera.plan_por_defecto(), self.viejo)  # sin marcar: el más antiguo
+        self.carrera.plan_por_defecto = self.plan_otra
+        with self.assertRaises(ValidationError):
+            self.carrera.full_clean()
+
+        # Si se borra el plan por defecto, la carrera queda sin plan elegido (no se borra la carrera)
+        self.carrera.plan_por_defecto = self.nuevo
+        self.carrera.save()
+        self.nuevo.delete()
+        self.carrera.refresh_from_db()
+        self.assertIsNone(self.carrera.plan_por_defecto)
+
+    def _post_lista_carreras(self, carrera, plan):
+        """Envía la lista de /admin/ → Carreras cambiando el selector de una carrera."""
+        url = reverse('admin:horarios_carrera_changelist')
+        formset = self.client.get(url).context['cl'].formset
+        datos = {'_save': 'Guardar'}
+        for nombre in formset.management_form.fields:
+            datos[f'{formset.prefix}-{nombre}'] = formset.management_form[nombre].value()
+        for form in formset.forms:
+            for nombre in form.fields:
+                valor = form[nombre].value()
+                datos[form.add_prefix(nombre)] = '' if valor is None else valor
+            if form.instance.pk == carrera.pk:
+                datos[form.add_prefix('plan_por_defecto')] = plan.pk
+        return self.client.post(url, datos)
+
+    def test_selector_en_lista_de_carreras_del_admin(self):
+        self.client.force_login(User.objects.create_superuser('root.def', 'r@example.com', 'x'))
+        url = reverse('admin:horarios_carrera_changelist')
+        resp = self.client.get(url)
+        self.assertContains(resp, 'Plan por defecto')
+        # Cada fila ofrece solo los planes de su carrera
+        fila = next(f for f in resp.context['cl'].formset.forms if f.instance.pk == self.carrera.pk)
+        self.assertEqual(set(fila.fields['plan_por_defecto'].queryset), {self.viejo, self.nuevo})
+
+        resp = self._post_lista_carreras(self.carrera, self.viejo)
+        self.assertEqual(resp.status_code, 302)
+        self.carrera.refresh_from_db()
+        self.assertEqual(self.carrera.plan_por_defecto, self.viejo)
+        self.assertContains(self.client.get(self.url), 'Materia Plan Viejo')
+
+        # Un plan de otra carrera se rechaza
+        resp = self._post_lista_carreras(self.carrera, self.plan_otra)
+        self.assertEqual(resp.status_code, 200)
+        self.carrera.refresh_from_db()
+        self.assertEqual(self.carrera.plan_por_defecto, self.viejo)
+
+        # La ficha de la carrera también tiene el selector
+        resp = self.client.get(reverse('admin:horarios_carrera_change', args=[self.carrera.pk]))
+        self.assertContains(resp, 'Plan por defecto')
+        self.assertEqual(self.client.get(reverse('admin:horarios_planestudio_changelist')).status_code, 200)
 
     def test_con_un_solo_plan_no_hay_selector(self):
         resp = self.client.get(reverse('plan_estudio', args=[self.otra.pk]))
@@ -699,4 +774,5 @@ class PlanPorDefectoTests(TestCase):
         admin.groups.add(Group.objects.get(name='admin'))
         self.client.force_login(admin)
         self.client.post(reverse('carrera_create'), {'nombre': 'Carrera Nueva Def', 'codigo': 'DEF03', 'duracion_anos': 3})
-        self.assertTrue(Carrera.objects.get(codigo='DEF03').planes.get().por_defecto)
+        nueva = Carrera.objects.get(codigo='DEF03')
+        self.assertEqual(nueva.plan_por_defecto, nueva.planes.get())

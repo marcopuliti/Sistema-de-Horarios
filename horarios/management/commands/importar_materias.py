@@ -240,19 +240,19 @@ class Command(BaseCommand):
 
     def _plan_destino(self, carrera, codigo_plan):
         """Devuelve el plan donde cargar las materias, o None (con aviso) si es ambiguo."""
-        es_el_primero = not carrera.planes.exists()
         if codigo_plan:
-            plan, _ = PlanEstudio.objects.get_or_create(
-                carrera=carrera, codigo=codigo_plan, defaults={'por_defecto': es_el_primero})
-            return plan
-        planes = list(carrera.planes.all()[:2])
-        if not planes:
-            return PlanEstudio.objects.create(carrera=carrera, codigo='', por_defecto=True)
-        if len(planes) > 1:
-            self.stderr.write(f'  [SKIP] {carrera.nombre} tiene varios planes: '
-                              f'indicá cuál con --carrera {carrera.codigo} --plan CODIGO.')
-            return None
-        return planes[0]
+            plan, _ = PlanEstudio.objects.get_or_create(carrera=carrera, codigo=codigo_plan)
+        else:
+            planes = list(carrera.planes.all()[:2])
+            if len(planes) > 1:
+                self.stderr.write(f'  [SKIP] {carrera.nombre} tiene varios planes: '
+                                  f'indicá cuál con --carrera {carrera.codigo} --plan CODIGO.')
+                return None
+            plan = planes[0] if planes else PlanEstudio.objects.create(carrera=carrera, codigo='')
+        if carrera.plan_por_defecto_id is None and carrera.planes.count() == 1:
+            carrera.plan_por_defecto = plan  # el primer plan de la carrera queda por defecto
+            carrera.save(update_fields=['plan_por_defecto'])
+        return plan
 
     def _importar(self, **options):
         carrera_filter = options.get('carrera')

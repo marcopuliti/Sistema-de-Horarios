@@ -87,7 +87,7 @@ sends every request to `password_change` (`/accounts/password/`, `CambiarPasswor
 Deployment (Render): Build Command must be `bash build.sh`, which runs pip install,
 `collectstatic` and `migrate`. Start command: `gunicorn config.wsgi`. WhiteNoise only serves
 what `collectstatic` put in `staticfiles/`. If that step is skipped, every `/static/` URL
-returns 404: the admin loses its styles and the public site loses `custom.css`, including the calendar colors.
+returns 404: the admin loses its styles and the public site loses `custom.css`.
 
 Never read or commit `.env`. `backup.sql` / `backup_neon.sql` are committed PostgreSQL dumps
 (local and Neon), not loaded by anything; do not modify them as part of code changes.
@@ -95,10 +95,9 @@ Never read or commit `.env`. `backup.sql` / `backup_neon.sql` are committed Post
 ## Data model (`horarios/models.py`)
 
 ```
-Carrera (codigo unique, duracion_anos 3|4|5)
+Carrera (codigo unique, duracion_anos 3|4|5; plan_por_defecto FK→PlanEstudio, nullable, SET_NULL)
 └── PlanEstudio (FK carrera, related_name 'planes'; codigo blank OK, unique per carrera when non-empty;
-                 dicta_ano_1..dicta_ano_5 booleans = years currently taught with this plan;
-                 por_defecto = plan shown by the public plan_estudio page, one per carrera)
+                 dicta_ano_1..dicta_ano_5 booleans = years currently taught with this plan)
     └── Materia (FK plan; ano 1–5; cuatrimestre 1|2|3=Anual; docente FK→User, nullable)
         └── Horario (OneToOne materia; primer_dia_actividades)
             └── HorarioBloque (FK horario; dia_semana lunes..sabado; hora_inicio/fin; aula FK→Aula, nullable)
@@ -119,18 +118,21 @@ PerfilEditor (OneToOne usuario; creado_por FK→User) — which manager created 
 - **Years in progress**: each plan marks which years are currently taught (`dicta_ano_N`, default
   True; two plans of the same carrera may teach the same year). Use `q_materias_en_dictado(prefijo)`
   from `models.py` to filter (`prefijo='materia__'` when starting from `Horario`). It is applied in
-  the public calendar (`carrera_detail` only shows plans that teach the selected year, plus a plan
-  label when two plans share a year), in `horario_materia_list` (default; the "incluir años que no se dictan"
+  the public calendar (`carrera_detail`: year tabs only list taught years; one column per plan teaching
+  the selected year), in `horario_materia_list` (default; the "incluir años que no se dictan"
   checkbox shows the rest with a "No se dicta" badge), in the director dashboard counts and in
   `_datos_sin_horario`. The exports still show every materia.
   The flags are edited from the `/admin/` → Planes de estudios list (`list_editable`).
 - **Default plan**: the public `plan_estudio` page shows one plan: `?plan=<id>` if it belongs to the carrera,
-  otherwise `Carrera.plan_por_defecto()`, which is the plan with `por_defecto` set or, if none is set, the oldest
+  otherwise `Carrera.plan_a_mostrar()`, which is `Carrera.plan_por_defecto` or, if that is empty, the oldest plan
   (lowest pk). It shows a plan selector when the carrera has 2+ plans and a "No se dicta actualmente" badge on
-  years the plan doesn't teach. `PlanEstudio.save()` unsets the other defaults of the carrera. There is
-  deliberately no DB constraint, because model validation would reject ticking a new default in the admin
-  list before `save()` could untick the old one. The first plan of a new carrera (`carrera_create`,
-  `actualizar_carreras`, `importar_materias`) is created with `por_defecto=True`.
+  years the plan doesn't teach. The default is a FK on Carrera, so there is only one per carrera by construction.
+  `Carrera.clean()` rejects a plan from another carrera. `PlanEstudio.es_por_defecto` is the read-only
+  property shown in the Planes admin. Admins assign it from the `/admin/` → Carreras list (`list_editable`).
+  `CarreraAdminForm` limits each row's select to that carrera's plans. `get_changelist_form` has to pass the
+  form explicitly, because Django's changelist ignores `ModelAdmin.form`. The first plan of a new carrera
+  (`carrera_create`, `actualizar_carreras`, `importar_materias`) becomes its `plan_por_defecto`. Migrations
+  0018–0019 moved the earlier `PlanEstudio.por_defecto` boolean into this FK.
 - Exactly one `Horario` per `Materia`, accessed as `materia.horario` (raises if missing —
   views use `getattr(materia, 'horario', None)` or `hasattr`).
 - `cuatrimestre == 3` (Anual) materias are shown in **both** semesters of the public calendar.
@@ -184,7 +186,11 @@ and **also sets `Materia.docente`** to that user for the assigned materias, clea
   Keep the field names in that template in sync with `HorarioBloqueForm`.
 - Calendar layout (`carrera_detail`, `aula_detail`) is computed **server-side**: 80 px per hour
   (`_CAL_PX_PER_HOUR`), minimum block height 28 px, and colors cycle through `cal-*` CSS classes
-  defined in `custom.css`. Both views duplicate this logic, so change it in both places.
+  defined inline in each of those two templates (not in `custom.css`). `carrera_detail` uses the
+  helpers `_bloques_por_dia` and `_posicionar` and renders **one calendar column per plan** that teaches the
+  selected year, default plan first (`Carrera.plan_a_mostrar()`). Carreras have at most two plans. All
+  columns share one time range so rows line up, and with two columns the template adds `cal-compacto`
+  (narrower days, side by side from `xl`, stacked below that). `aula_detail` still has its own copy of the logic.
 - `aula_detail` merges blocks with the same day, time and materia name (the same course
   listed under several careers) into one entry.
 - Reports have three variants each (HTML, `/excel/`, `/pdf/`) built from a shared `_datos_*()`

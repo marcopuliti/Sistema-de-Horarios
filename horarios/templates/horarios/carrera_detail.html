@@ -49,6 +49,14 @@
 .cal-teal   { background:#ccfbf1; border-color:#14b8a6; color:#115e59; }
 .cal-pink   { background:#fce7f3; border-color:#ec4899; color:#9d174d; }
 .cal-indigo { background:#e0e7ff; border-color:#6366f1; color:#3730a3; }
+
+/* Dos planes lado a lado: días más angostos */
+.cal-compacto .cal-th-day,
+.cal-compacto .cal-day-col { min-width: 78px; }
+.cal-compacto .cal-th-day  { font-size: .85rem; }
+.cal-compacto .cal-block   { font-size: 10.5px; padding: 3px 4px; }
+.plan-col-header { border-left: 4px solid #0d6efd; }
+.plan-col-header.otro-plan { border-left-color: #6c757d; }
 </style>
 {% endblock %}
 
@@ -67,13 +75,14 @@
   </div>
 </div>
 
-<!-- Tabs de año -->
+<!-- Tabs de año: solo los años que se dictan -->
 <ul class="nav nav-tabs mb-3" id="anoTabs">
-  {% for a in ano_range %}
+  {% for t in ano_tabs %}
     <li class="nav-item">
-      <a class="nav-link {% if a == ano %}active{% endif %}"
-         href="{% url 'carrera_detail' carrera.pk %}?ano={{ a }}&cuatrimestre={{ cuatrimestre }}">
-        {{ a }}° Año
+      <a class="nav-link {% if t.ano == ano %}active{% endif %}"
+         href="{% url 'carrera_detail' carrera.pk %}?ano={{ t.ano }}&cuatrimestre={{ cuatrimestre }}">
+        {{ t.ano }}° Año
+        {% if t.planes %}<div class="small text-muted" style="font-size:.7rem;">{{ t.planes|join:" · " }}</div>{% endif %}
       </a>
     </li>
   {% endfor %}
@@ -96,101 +105,102 @@
   </a>
 </div>
 
-{% if not planes_que_dictan %}
+{% if not columnas %}
   <div class="alert alert-secondary">
     <i class="bi bi-info-circle"></i> {{ ano }}° año no se está dictando actualmente en esta carrera.
   </div>
-{% elif varios_planes %}
-  <div class="alert alert-light border small">
-    <i class="bi bi-journals"></i> {{ ano }}° año se dicta con más de un plan:
-    {% for p in planes_que_dictan %}<strong>{{ p.nombre_corto }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}.
-    Cada materia indica a qué plan pertenece.
-  </div>
 {% endif %}
 
-<!-- Primeros días de actividades -->
-{% if primeros_dias %}
-<div class="card shadow-sm mb-4">
-  <div class="card-header fw-semibold bg-light">
-    <i class="bi bi-calendar-check"></i> Inicio de actividades
-  </div>
-  <div class="card-body p-0">
-    <table class="table table-sm table-hover mb-0">
-      <tbody>
-        {% for item in primeros_dias %}
-          <tr>
-            <td class="ps-3 py-2">{{ item.materia }}</td>
-            <td class="pe-3 py-2 text-muted text-end">{{ item.fecha|date:"l j \d\e F \d\e Y" }}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{% endif %}
+<!-- Una columna por plan: primero el plan por defecto, después el otro -->
+<div class="row g-4">
+{% for col in columnas %}
+  <div class="{% if dos_columnas %}col-xl-6{% else %}col-12{% endif %}">
 
-<!-- Calendario semanal -->
-{% if horarios_agrupados %}
-  <div class="cal-scroll shadow-sm">
-    <div class="cal-inner">
+    <div class="plan-col-header {% if not col.es_por_defecto %}otro-plan{% endif %} bg-light rounded px-3 py-2 mb-3 d-flex align-items-center gap-2">
+      <i class="bi bi-journal-bookmark"></i>
+      <span class="fw-semibold">{{ col.plan.nombre_corto }}</span>
+      {% if varios_planes %}
+        <span class="text-muted small">· {{ ano }}° año</span>
+      {% endif %}
+    </div>
 
-      <!-- Encabezado con nombres de días -->
-      <div class="cal-header">
-        <div class="cal-th-time"></div>
-        {% for col in horarios_agrupados %}
-          <div class="cal-th-day">{{ col.dia_display }}</div>
-        {% endfor %}
+    <!-- Primeros días de actividades -->
+    {% if col.primeros_dias %}
+    <div class="card shadow-sm mb-3">
+      <div class="card-header fw-semibold bg-light small">
+        <i class="bi bi-calendar-check"></i> Inicio de actividades
       </div>
-
-      <!-- Cuerpo -->
-      <div class="cal-body">
-
-        <!-- Eje de horas -->
-        <div class="cal-time-col" style="height:{{ total_height }}px;">
-          {% for t in time_labels %}
-            <div class="cal-time-lbl" style="top:{{ t.top }}px;">{{ t.label }}</div>
-          {% endfor %}
-        </div>
-
-        <!-- Columnas de días -->
-        <div class="cal-days">
-          {% for col in horarios_agrupados %}
-            <div class="cal-day-col" style="height:{{ total_height }}px;">
-
-              <!-- Líneas de hora -->
-              {% for t in time_labels %}
-                <div class="cal-gridline" style="top:{{ t.top }}px;"></div>
-              {% endfor %}
-
-              <!-- Bloques de materias -->
-              {% for b in col.bloques %}
-                <div class="cal-block {{ b.color }}"
-                     style="top:{{ b.top }}px; height:{{ b.height }}px;"
-                     title="{{ b.materia }}{% if b.docente %} — {{ b.docente }}{% endif %}{% if b.aula %} | {{ b.aula }}{% endif %}">
-                  <div class="cal-block-name">{{ b.materia }}{% if b.plan %} <small class="opacity-75">({{ b.plan }})</small>{% endif %}</div>
-                  <div class="cal-block-meta">
-                    {{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}{% if b.aula %} · {{ b.aula }}{% endif %}
-                  </div>
-                  {% if b.height > 46 and b.docente %}
-                    <div class="cal-block-meta">{{ b.docente }}</div>
-                  {% endif %}
-                </div>
-              {% endfor %}
-
-            </div>
-          {% endfor %}
-        </div>
-
+      <div class="card-body p-0">
+        <table class="table table-sm table-hover mb-0">
+          <tbody>
+            {% for item in col.primeros_dias %}
+              <tr>
+                <td class="ps-3 py-2">{{ item.materia }}</td>
+                <td class="pe-3 py-2 text-muted text-end">{{ item.fecha|date:"l j \d\e F \d\e Y" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
     </div>
-  </div>
+    {% endif %}
 
-{% else %}
-  <div class="alert alert-info">
-    <i class="bi bi-info-circle"></i>
-    No hay horarios cargados para <strong>{{ ano }}° año –
-    {% if cuatrimestre == 1 %}1° cuatrimestre{% else %}2° cuatrimestre{% endif %}</strong>.
+    <!-- Calendario semanal -->
+    {% if col.hay_bloques %}
+      <div class="cal-scroll shadow-sm {% if dos_columnas %}cal-compacto{% endif %}">
+        <div class="cal-inner">
+
+          <div class="cal-header">
+            <div class="cal-th-time"></div>
+            {% for dia in col.horarios_agrupados %}
+              <div class="cal-th-day">{{ dia.dia_display }}</div>
+            {% endfor %}
+          </div>
+
+          <div class="cal-body">
+            <div class="cal-time-col" style="height:{{ total_height }}px;">
+              {% for t in time_labels %}
+                <div class="cal-time-lbl" style="top:{{ t.top }}px;">{{ t.label }}</div>
+              {% endfor %}
+            </div>
+
+            <div class="cal-days">
+              {% for dia in col.horarios_agrupados %}
+                <div class="cal-day-col" style="height:{{ total_height }}px;">
+                  {% for t in time_labels %}
+                    <div class="cal-gridline" style="top:{{ t.top }}px;"></div>
+                  {% endfor %}
+                  {% for b in dia.bloques %}
+                    <div class="cal-block {{ b.color }}"
+                         style="top:{{ b.top }}px; height:{{ b.height }}px;"
+                         title="{{ b.materia }} ({{ col.plan.nombre_corto }}){% if b.docente %} — {{ b.docente }}{% endif %}{% if b.aula %} | {{ b.aula }}{% endif %}">
+                      <div class="cal-block-name">{{ b.materia }}</div>
+                      <div class="cal-block-meta">
+                        {{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}{% if b.aula %} · {{ b.aula }}{% endif %}
+                      </div>
+                      {% if b.height > 46 and b.docente %}
+                        <div class="cal-block-meta">{{ b.docente }}</div>
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+
+        </div>
+      </div>
+    {% else %}
+      <div class="alert alert-info mb-0">
+        <i class="bi bi-info-circle"></i>
+        No hay horarios cargados para <strong>{{ ano }}° año –
+        {% if cuatrimestre == 1 %}1° cuatrimestre{% else %}2° cuatrimestre{% endif %}</strong>
+        en {{ col.plan.nombre_corto }}.
+      </div>
+    {% endif %}
+
   </div>
-{% endif %}
+{% endfor %}
+</div>
 
 {% endblock %}

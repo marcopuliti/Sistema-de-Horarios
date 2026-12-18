@@ -64,7 +64,9 @@ def home(request):
 
 def plan_estudio(request, pk):
     carrera = get_object_or_404(Carrera, pk=pk)
-    planes = list(carrera.planes.order_by('-por_defecto', 'codigo', 'pk'))
+    # El plan por defecto primero en el selector
+    planes = sorted(carrera.planes.order_by('codigo', 'pk'),
+                    key=lambda p: p.pk != carrera.plan_por_defecto_id)
 
     # Plan elegido por el usuario (?plan=<id>) o, si no, el plan por defecto
     plan_sel = None
@@ -72,7 +74,7 @@ def plan_estudio(request, pk):
     if plan_param.isdigit():
         plan_sel = next((p for p in planes if p.pk == int(plan_param)), None)
     if plan_sel is None:
-        plan_sel = carrera.plan_por_defecto()
+        plan_sel = carrera.plan_a_mostrar()
 
     materias = Materia.objects.filter(plan=plan_sel).order_by('ano', 'cuatrimestre', 'nombre')
 
@@ -214,19 +216,75 @@ def aula_crear_inline(request):
     return JsonResponse({'errors': errors}, status=400)
 
 
+def _entero(valor, por_defecto):
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return por_defecto
+
+
+def _bloques_por_dia(horarios):
+    """{dia: [entrada, ...]} con los bloques de los horarios dados, ordenados por hora."""
+    bloques_por_dia = {}
+    for h in horarios:
+        for bloque in h.bloques.all():
+            bloques_por_dia.setdefault(bloque.dia_semana, []).append({
+                'materia': h.materia.nombre,
+                'docente': _nombre_docente(h.materia.docente),
+                'aula': bloque.aula,
+                'primer_dia': h.primer_dia_actividades,
+                'hora_inicio': bloque.hora_inicio,
+                'hora_fin': bloque.hora_fin,
+            })
+    for bloques in bloques_por_dia.values():
+        bloques.sort(key=lambda b: b['hora_inicio'])
+    return bloques_por_dia
+
+
+def _minutos(t):
+    return t.hour * 60 + t.minute
+
+
+def _posicionar(bloques_por_dia, min_min):
+    """Calcula top/height/color de cada bloque relativo al inicio de la grilla (min_min)."""
+    todos = [b for bloques in bloques_por_dia.values() for b in bloques]
+    materias_unicas = sorted({b['materia'] for b in todos})
+    color_map = {m: _CAL_COLORS[i % len(_CAL_COLORS)] for i, m in enumerate(materias_unicas)}
+    for b in todos:
+        inicio, fin = _minutos(b['hora_inicio']), _minutos(b['hora_fin'])
+        b['top'] = (inicio - min_min) * _CAL_PX_PER_HOUR // 60
+        b['height'] = max(28, (fin - inicio) * _CAL_PX_PER_HOUR // 60)
+        b['color'] = color_map[b['materia']]
+    # Siempre todos los días de la semana, tengan bloques o no
+    return [
+        {'dia': dia, 'dia_display': _DIA_DISPLAY[dia], 'bloques': bloques_por_dia.get(dia, [])}
+        for dia, _ in HorarioBloque.DIA_CHOICES
+    ]
+
+
 def carrera_detail(request, pk):
     carrera = get_object_or_404(Carrera, pk=pk)
-    ano = int(request.GET.get('ano', 1))
-    cuatrimestre = int(request.GET.get('cuatrimestre', 1))
+
+    # Planes de la carrera (como mucho dos): primero el plan por defecto
+    por_defecto = carrera.plan_a_mostrar()
+    planes = sorted(carrera.planes.all(), key=lambda p: (por_defecto is None or p.pk != por_defecto.pk, p.pk))
+    varios_planes = len(planes) > 1
+
+    # Pestañas: solo los años que dicta algún plan (si no dicta ninguno, todos)
+    anos_dictados = sorted({a for p in planes for a in p.anos_dictados})
+    ano_range = anos_dictados or list(range(1, carrera.duracion_anos + 1))
+    ano_tabs = [
+        {'ano': a, 'planes': [p.nombre_corto for p in planes if p.dicta(a)] if varios_planes else []}
+        for a in ano_range
+    ]
+
+    ano = _entero(request.GET.get('ano'), ano_range[0])
     ano = max(1, min(ano, carrera.duracion_anos))
-    cuatrimestre = max(1, min(cuatrimestre, 2))
+    cuatrimestre = max(1, min(_entero(request.GET.get('cuatrimestre'), 1), 2))
 
-    ano_range = range(1, carrera.duracion_anos + 1)
-
-    # Solo los planes que dictan este año. Incluir anuales (cuatrimestre=3) en ambas vistas.
-    planes_que_dictan = list(carrera.planes.filter(**{f'dicta_ano_{ano}': True}))
-    varios_planes = len(planes_que_dictan) > 1
-    horarios = (
+    # Una columna por cada plan que dicta este año. Incluir anuales (cuatrimestre=3).
+    planes_que_dictan = [p for p in planes if p.dicta(ano)]
+    horarios = list(
         Horario.objects
         .filter(
             materia__plan__in=planes_que_dictan,
@@ -236,84 +294,46 @@ def carrera_detail(request, pk):
         .select_related('materia__docente', 'materia__plan')
         .prefetch_related('bloques')
     )
+    por_plan = {p.pk: _bloques_por_dia([h for h in horarios if h.materia.plan_id == p.pk])
+                for p in planes_que_dictan}
 
-    bloques_por_dia = {}
-    for h in horarios:
-        for bloque in h.bloques.all():
-            entry = {
-                'materia': h.materia.nombre,
-                'plan': h.materia.plan.nombre_corto if varios_planes else '',
-                'docente': _nombre_docente(h.materia.docente),
-                'aula': bloque.aula,
-                'primer_dia': h.primer_dia_actividades,
-                'hora_inicio': bloque.hora_inicio,
-                'hora_fin': bloque.hora_fin,
-            }
-            bloques_por_dia.setdefault(bloque.dia_semana, []).append(entry)
-
-    dias_ordenados = sorted(bloques_por_dia.keys(), key=lambda d: DIA_ORDER.get(d, 99))
-    for dia in dias_ordenados:
-        bloques_por_dia[dia].sort(key=lambda b: b['hora_inicio'])
-
-    # Calcular posiciones para la grilla calendario
-    all_blocks = [b for blocks in bloques_por_dia.values() for b in blocks]
-
-    if all_blocks:
-        min_min = min(b['hora_inicio'].hour * 60 + b['hora_inicio'].minute for b in all_blocks)
-        max_min = max(b['hora_fin'].hour * 60 + b['hora_fin'].minute for b in all_blocks)
-        min_min = (min_min // 60) * 60        # piso a la hora
-        max_min = ((max_min + 59) // 60) * 60  # techo a la hora
-
+    # Mismo rango horario en todas las columnas para que queden alineadas
+    todos = [b for dias in por_plan.values() for bloques in dias.values() for b in bloques]
+    if todos:
+        min_min = min(_minutos(b['hora_inicio']) for b in todos) // 60 * 60
+        max_min = (max(_minutos(b['hora_fin']) for b in todos) + 59) // 60 * 60
         total_height = (max_min - min_min) * _CAL_PX_PER_HOUR // 60
-
         time_labels = [
             {'label': f"{h:02d}:00", 'top': (h * 60 - min_min) * _CAL_PX_PER_HOUR // 60}
             for h in range(min_min // 60, max_min // 60 + 1)
         ]
-
-        # Asignar color por materia (consistente entre días)
-        materias_unicas = sorted({b['materia'] for b in all_blocks})
-        color_map = {m: _CAL_COLORS[i % len(_CAL_COLORS)] for i, m in enumerate(materias_unicas)}
-
-        for blocks in bloques_por_dia.values():
-            for b in blocks:
-                start_m = b['hora_inicio'].hour * 60 + b['hora_inicio'].minute
-                end_m   = b['hora_fin'].hour * 60 + b['hora_fin'].minute
-                b['top']    = (start_m - min_min) * _CAL_PX_PER_HOUR // 60
-                b['height'] = max(28, (end_m - start_m) * _CAL_PX_PER_HOUR // 60)
-                b['color']  = color_map[b['materia']]
     else:
-        total_height = 0
-        time_labels = []
+        min_min, total_height, time_labels = 0, 0, []
 
-    # Siempre mostrar todos los días de la semana, tengan bloques o no
-    todos_los_dias = [dia for dia, _ in HorarioBloque.DIA_CHOICES]
-    horarios_agrupados = [
-        {
-            'dia': dia,
-            'dia_display': _DIA_DISPLAY[dia],
-            'bloques': bloques_por_dia.get(dia, []),
-        }
-        for dia in todos_los_dias
-    ]
-
-    # Lista de primeros días de actividades, ordenada por fecha
-    primeros_dias = sorted(
-        [{'materia': h.materia.nombre, 'fecha': h.primer_dia_actividades} for h in horarios],
-        key=lambda x: x['fecha'],
-    )
+    columnas = []
+    for plan in planes_que_dictan:
+        horarios_plan = [h for h in horarios if h.materia.plan_id == plan.pk]
+        columnas.append({
+            'plan': plan,
+            'es_por_defecto': por_defecto is not None and plan.pk == por_defecto.pk,
+            'horarios_agrupados': _posicionar(por_plan[plan.pk], min_min),
+            'hay_bloques': any(por_plan[plan.pk].values()),
+            'primeros_dias': sorted(
+                [{'materia': h.materia.nombre, 'fecha': h.primer_dia_actividades} for h in horarios_plan],
+                key=lambda x: x['fecha'],
+            ),
+        })
 
     return render(request, 'horarios/carrera_detail.html', {
         'carrera': carrera,
         'ano': ano,
         'cuatrimestre': cuatrimestre,
-        'ano_range': ano_range,
-        'horarios_agrupados': horarios_agrupados,
+        'ano_tabs': ano_tabs,
+        'columnas': columnas,
+        'dos_columnas': len(columnas) > 1,
+        'varios_planes': varios_planes,
         'time_labels': time_labels,
         'total_height': total_height,
-        'primeros_dias': primeros_dias,
-        'planes_que_dictan': planes_que_dictan,
-        'varios_planes': varios_planes,
     })
 
 
@@ -511,7 +531,9 @@ def carrera_create(request):
     form = CarreraForm(request.POST or None)
     if form.is_valid():
         carrera = form.save()
-        PlanEstudio.objects.create(carrera=carrera, codigo='', por_defecto=True)  # toda carrera arranca con un plan
+        # Toda carrera arranca con un plan, que queda como plan por defecto
+        carrera.plan_por_defecto = PlanEstudio.objects.create(carrera=carrera, codigo='')
+        carrera.save(update_fields=['plan_por_defecto'])
         messages.success(request, 'Carrera creada correctamente.')
         return redirect('carrera_list_panel')
     return render(request, 'horarios/admin_panel/carrera/form.html', {
