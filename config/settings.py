@@ -45,6 +45,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'horarios.middleware.ForzarCambioPasswordMiddleware',
+    'horarios.transicion.AplicarTransicionesMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 

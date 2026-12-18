@@ -2,6 +2,22 @@
 {% block title %}Carreras – Sistema de Horarios{% endblock %}
 
 {% block content %}
+<!-- Ingreso: destacado, de todo el ancho, por encima de las carreras -->
+<a href="{% url 'ingreso_publico' %}" class="text-decoration-none">
+  <div class="card border-0 shadow mb-5 text-white" style="background: linear-gradient(135deg, #0d6efd, #6610f2);">
+    <div class="card-body p-4 p-md-5 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+      <div>
+        <div class="text-uppercase small fw-semibold opacity-75 mb-1"><i class="bi bi-stars"></i> Ingresantes</div>
+        <h2 class="h1 fw-bold mb-2">Ingreso</h2>
+        <p class="mb-0 fs-5 opacity-75">Horarios del curso de ingreso en Matemática y del taller disciplinar de cada carrera.</p>
+      </div>
+      <span class="btn btn-light btn-lg fw-semibold text-primary text-nowrap">
+        Ver horarios de ingreso <i class="bi bi-arrow-right"></i>
+      </span>
+    </div>
+  </div>
+</a>
+
 <div class="d-flex justify-content-between align-items-center mb-4">
   <div>
     <h1 class="h2 mb-1">Carreras</h1>

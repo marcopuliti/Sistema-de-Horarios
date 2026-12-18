@@ -31,8 +31,8 @@
             <td>
               {% if u.is_superuser %}<span class="badge bg-danger">superusuario</span>{% endif %}
               {% for g in u.groups.all %}
-                <span class="badge {% if g.name == 'admin' %}bg-danger{% elif g.name == 'director' %}bg-success{% else %}bg-secondary{% endif %}">
-                  {% if g.name == 'admin' %}administrador{% elif g.name == 'director' %}director{% else %}{{ g.name }}{% endif %}
+                <span class="badge {% if g.name == 'admin' %}bg-danger{% elif g.name == 'director' %}bg-success{% elif g.name == 'ingreso' %}bg-info text-dark{% else %}bg-secondary{% endif %}">
+                  {% if g.name == 'admin' %}administrador{% elif g.name == 'director' %}director{% elif g.name == 'ingreso' %}coordinación de ingreso{% else %}{{ g.name }}{% endif %}
                 </span>
               {% empty %}
                 {% if not u.is_superuser %}<span class="badge bg-secondary">sin rol</span>{% endif %}

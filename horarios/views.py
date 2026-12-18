@@ -3,22 +3,23 @@ from django.db import transaction
 from django.urls import reverse, reverse_lazy
 from django.contrib import messages
 from django.contrib.auth.views import PasswordChangeView
-from django.http import HttpResponseForbidden, JsonResponse
+from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.contrib.auth.models import User
-from django.db.models import Count, Prefetch
+from django.db.models import Count, Prefetch, Q
 from .models import (
-    Carrera, Materia, Horario, HorarioBloque, Aula, PlanEstudio,
+    Carrera, Materia, Horario, HorarioBloque, Aula, PlanEstudio, PlanTransicion, TransicionDictado, BloqueIngreso,
     q_materias_en_dictado,
 )
+from .transicion import aplicar_planes_de_transicion, anio_actual, fila_vigente
 from .forms import (
     CarreraForm, MateriaForm, HorarioForm, HorarioBloqueFormSet, AulaForm, PlanEstudioForm,
-    HorarioFiltroForm,
+    HorarioFiltroForm, bloques_ingreso_formset,
     UsuarioCrearForm, UsuarioEditarForm, CambiarPasswordForm,
 )
 from .middleware import SESSION_DEBE_CAMBIAR_PASSWORD
 from .decorators import (
-    admin_required, director_or_admin_required,
-    is_admin, is_director,
+    admin_required, director_or_admin_required, panel_required,
+    is_admin, is_director, is_coordinador_ingreso, puede_editar_ingreso,
     filtro_materias_editables, puede_editar_materia,
 )
 
@@ -327,9 +328,137 @@ def carrera_detail(request, pk):
     })
 
 
+# ─── Ingreso ──────────────────────────────────────────────────────────────────
+
+def _calendario_ingreso(bloques):
+    """Arma la grilla semanal (mismo formato que el calendario de carrera) para bloques de ingreso."""
+    bloques_por_dia = {}
+    for b in bloques:
+        bloques_por_dia.setdefault(b.dia_semana, []).append({
+            'materia': b.get_tipo_display(), 'docente': '', 'aula': b.aula,
+            'hora_inicio': b.hora_inicio, 'hora_fin': b.hora_fin,
+        })
+    todos = [b for lista in bloques_por_dia.values() for b in lista]
+    if not todos:
+        return None
+    min_min = min(_minutos(b['hora_inicio']) for b in todos) // 60 * 60
+    max_min = (max(_minutos(b['hora_fin']) for b in todos) + 59) // 60 * 60
+    for lista in bloques_por_dia.values():
+        lista.sort(key=lambda b: b['hora_inicio'])
+    return {
+        'dias': _posicionar(bloques_por_dia, min_min),
+        'total_height': (max_min - min_min) * _CAL_PX_PER_HOUR // 60,
+        'time_labels': [
+            {'label': f"{h:02d}:00", 'top': (h * 60 - min_min) * _CAL_PX_PER_HOUR // 60}
+            for h in range(min_min // 60, max_min // 60 + 1)
+        ],
+    }
+
+
+def ingreso_publico(request):
+    carreras = Carrera.objects.annotate(
+        n_matematica=Count('bloques_ingreso', filter=Q(bloques_ingreso__tipo=BloqueIngreso.MATEMATICA)),
+    ).order_by('nombre')
+    return render(request, 'horarios/ingreso.html', {'carreras': carreras})
+
+
+def ingreso_carrera(request, pk):
+    carrera = get_object_or_404(Carrera, pk=pk)
+    bloques = list(carrera.bloques_ingreso.select_related('aula'))
+    matematica = [b for b in bloques if b.tipo == BloqueIngreso.MATEMATICA]
+    taller = next((b for b in bloques if b.tipo == BloqueIngreso.TALLER), None)
+    return render(request, 'horarios/ingreso_carrera.html', {
+        'carrera': carrera,
+        'matematica': sorted(matematica, key=lambda b: (DIA_ORDER.get(b.dia_semana, 99), b.hora_inicio)),
+        'calendario': _calendario_ingreso(matematica),
+        'taller': taller,
+    })
+
+
+def _estado_ingreso(carreras):
+    """Carreras con su curso de Matemática y su taller disciplinar, para los listados del panel."""
+    carreras = list(carreras.order_by('nombre').prefetch_related('bloques_ingreso__aula'))
+    for c in carreras:
+        bloques = list(c.bloques_ingreso.all())
+        c.matematica = sorted([b for b in bloques if b.tipo == BloqueIngreso.MATEMATICA],
+                              key=lambda b: (DIA_ORDER.get(b.dia_semana, 99), b.hora_inicio))
+        c.taller = next((b for b in bloques if b.tipo == BloqueIngreso.TALLER), None)
+    return carreras
+
+
+@panel_required
+def ingreso_panel(request):
+    """Resumen del ingreso: admin y Coordinación ven todas las carreras; un director, las suyas."""
+    user = request.user
+    carreras = Carrera.objects.all()
+    if not (is_admin(user) or is_coordinador_ingreso(user)):
+        carreras = carreras.filter(directores__usuario=user)
+    return render(request, 'horarios/admin_panel/ingreso/list.html', {
+        'carreras': _estado_ingreso(carreras),
+        'puede_matematica': is_admin(user) or is_coordinador_ingreso(user),
+        'es_admin': is_admin(user),
+        'es_director': is_director(user),
+    })
+
+
+@panel_required
+def ingreso_editar(request, pk, tipo):
+    carrera = get_object_or_404(Carrera, pk=pk)
+    if tipo not in dict(BloqueIngreso.TIPO_CHOICES):
+        raise Http404
+    if not puede_editar_ingreso(request.user, carrera, tipo):
+        return HttpResponseForbidden('No tenés permisos para cargar este horario.')
+    es_matematica = tipo == BloqueIngreso.MATEMATICA
+    FormSet = bloques_ingreso_formset(tipo)
+    kwargs = {'instance': carrera, 'tipo': tipo, 'prefix': 'bloques', 'form_kwargs': {'usuario': request.user}}
+    otras = Carrera.objects.exclude(pk=carrera.pk).order_by('nombre') if es_matematica else Carrera.objects.none()
+
+    if request.method == 'POST':
+        formset = FormSet(request.POST, **kwargs)
+        if formset.is_valid():
+            copiar_a = list(otras.filter(pk__in=request.POST.getlist('copiar_a')))
+            with transaction.atomic():
+                formset.save()
+                bloques = list(carrera.bloques_ingreso.filter(tipo=tipo))
+                for destino in copiar_a:  # mismo horario para otras carreras (misma comisión)
+                    destino.bloques_ingreso.filter(tipo=tipo).delete()
+                    BloqueIngreso.objects.bulk_create([
+                        BloqueIngreso(carrera=destino, tipo=tipo, dia_semana=b.dia_semana,
+                                      hora_inicio=b.hora_inicio, hora_fin=b.hora_fin, aula=b.aula)
+                        for b in bloques
+                    ])
+            nombre = dict(BloqueIngreso.TIPO_CHOICES)[tipo]
+            messages.success(request, f'{nombre} de {carrera.nombre} guardado.')
+            if copiar_a:
+                messages.success(request, 'También se copió a: ' + ', '.join(c.nombre for c in copiar_a) + '.')
+            pendientes = {f.instance.aula for f in formset.forms
+                          if getattr(f, '_aula_a_proponer', None) and f.instance.aula_id and not f.instance.aula.aprobada}
+            for aula in pendientes:
+                messages.info(request, f'El aula "{aula}" quedó registrada como nueva y la va a revisar '
+                                       f'un administrador. Mientras tanto se muestra igual.')
+            return redirect('ingreso_panel')
+    else:
+        formset = FormSet(**kwargs)
+
+    aulas = [
+        {'id': a.pk, 'edificio': a.ubicacion, 'planta': a.planta, 'nombre': a.nombre, 'pendiente': not a.aprobada}
+        for a in Aula.objects.all()
+    ]
+    return render(request, 'horarios/admin_panel/ingreso/form.html', {
+        'carrera': carrera,
+        'tipo': tipo,
+        'titulo': dict(BloqueIngreso.TIPO_CHOICES)[tipo],
+        'es_matematica': es_matematica,
+        'formset': formset,
+        'aulas_json': aulas,
+        'otras_carreras': otras,
+        'copiar_marcadas': {int(x) for x in request.POST.getlist('copiar_a') if x.isdigit()},
+    })
+
+
 # ─── Panel dashboard ──────────────────────────────────────────────────────────
 
-@director_or_admin_required
+@panel_required
 def panel_dashboard(request):
     user = request.user
     if is_admin(user):
@@ -341,6 +470,12 @@ def panel_dashboard(request):
             'total_horarios': Horario.objects.count(),
             'total_usuarios': User.objects.count(),
             'is_admin_user': True,
+        }
+    elif is_coordinador_ingreso(user) and not is_director(user):
+        context = {
+            'is_admin_user': False,
+            'is_ingreso_user': True,
+            'carreras_ingreso': _estado_ingreso(Carrera.objects.all()),
         }
     else:  # director (el decorador no deja entrar a nadie más)
         carreras = list(Carrera.objects.filter(directores__usuario=user).order_by('nombre'))
@@ -354,6 +489,7 @@ def panel_dashboard(request):
                 {'nombre': p.nombre_corto, 'anos': p.anos_dictados, 'por_defecto': p.pk == c.plan_por_defecto_id}
                 for p in c.planes.order_by('codigo', 'pk')
             ]
+            c.taller = c.bloques_ingreso.filter(tipo=BloqueIngreso.TALLER).select_related('aula').first()
         context = {
             'carreras_dirigidas': carreras,
             'is_admin_user': False,
@@ -681,6 +817,103 @@ def plan_delete(request, pk):
     })
 
 
+# ─── Planes de transición (solo admin) ──────────────────────────────────────
+
+def _filas_transicion(planes, datos, duracion):
+    """datos: [(clave, anio, {plan_id: {años}})] → filas listas para la tabla."""
+    actual = anio_actual()
+    return [
+        {
+            'clave': clave,
+            'anio': anio,
+            'actual': anio == actual,
+            'columnas': [
+                {'plan': p, 'anos': [{'n': n, 'marcado': n in celdas.get(p.pk, set())}
+                                     for n in range(1, duracion + 1)]}
+                for p in planes
+            ],
+        }
+        for clave, anio, celdas in datos
+    ]
+
+
+@admin_required
+def transicion_editar(request, pk):
+    carrera = get_object_or_404(Carrera, pk=pk)
+    planes = list(carrera.planes.order_by('codigo', 'pk'))
+    transicion = getattr(carrera, 'plan_transicion', None)
+    duracion = carrera.duracion_anos
+    errores = []
+
+    if request.method == 'POST':
+        datos = []
+        for clave in request.POST.getlist('fila'):
+            anio = _entero(request.POST.get(f'anio_{clave}'), None)
+            celdas = {
+                p.pk: {int(v) for v in request.POST.getlist(f'dicta_{clave}_{p.pk}')
+                       if v.isdigit() and 1 <= int(v) <= duracion}
+                for p in planes
+            }
+            datos.append((clave, anio, celdas))
+        anios = [anio for _, anio, _ in datos]
+        if not datos:
+            errores.append('Agregá al menos un año. Para quitar el plan de transición usá "Eliminar".')
+        if any(a is None or not 2000 <= a <= 2100 for a in anios):
+            errores.append('Cada fila tiene que tener un año válido (por ejemplo, 2026).')
+        repetidos = sorted({a for a in anios if a is not None and anios.count(a) > 1})
+        if repetidos:
+            errores.append('Hay años repetidos: ' + ', '.join(map(str, repetidos)) + '.')
+        if not errores:
+            with transaction.atomic():
+                transicion, _ = PlanTransicion.objects.get_or_create(carrera=carrera)
+                transicion.celdas.all().delete()
+                TransicionDictado.objects.bulk_create([
+                    TransicionDictado(transicion=transicion, anio=anio, plan_id=plan_id,
+                                      **{f'dicta_ano_{n}': n in anos for n in range(1, 6)})
+                    for _, anio, celdas in datos for plan_id, anos in celdas.items()
+                ])
+                transicion.anio_aplicado = None
+                transicion.save()
+                aplicar_planes_de_transicion(carrera=carrera)
+            messages.success(request, 'Plan de transición guardado. Los años en dictado de este año '
+                                      'se actualizaron según la tabla.')
+            return redirect('transicion_editar', pk=carrera.pk)
+        filas = _filas_transicion(planes, sorted(datos, key=lambda d: d[1] or 0), duracion)
+    else:
+        if transicion is not None:
+            por_anio = {}
+            for celda in transicion.celdas.all():
+                por_anio.setdefault(celda.anio, {})[celda.plan_id] = set(celda.anos)
+            datos = [(str(i), anio, por_anio[anio]) for i, anio in enumerate(sorted(por_anio))]
+        else:
+            # Propuesta inicial: el año en curso con lo que hoy se dicta en cada plan
+            datos = [('0', anio_actual(), {p.pk: set(p.anos_dictados) for p in planes})]
+        filas = _filas_transicion(planes, datos, duracion)
+
+    vigente = fila_vigente(transicion) if transicion is not None else {}
+    return render(request, 'horarios/admin_panel/carrera/transicion.html', {
+        'carrera': carrera,
+        'planes': planes,
+        'filas': filas,
+        'transicion': transicion,
+        'anio_actual': anio_actual(),
+        'vigente': [(p, vigente[p.pk].anos) for p in planes if p.pk in vigente],
+        'errores': errores,
+        'config_js': {'planes': [p.pk for p in planes], 'duracion': duracion, 'anioActual': anio_actual()},
+    })
+
+
+@admin_required
+def transicion_eliminar(request, pk):
+    carrera = get_object_or_404(Carrera, pk=pk)
+    if request.method == 'POST':
+        PlanTransicion.objects.filter(carrera=carrera).delete()
+        messages.success(request, f'Se eliminó el plan de transición de {carrera.nombre}. '
+                                  f'Los planes conservan los años en dictado que tenían.')
+        return redirect('carrera_list_panel')
+    return redirect('transicion_editar', pk=carrera.pk)
+
+
 # ─── Usuarios (solo admin) ───────────────────────────────────────────────────
 
 @admin_required
@@ -865,7 +1098,12 @@ def aula_pendiente_list(request):
             f"{b.horario.materia.nombre} ({b.horario.materia.carrera.codigo}) – "
             f"{b.get_dia_semana_display()} {b.hora_inicio:%H:%M}–{b.hora_fin:%H:%M}"
             for b in bloques
+        ] + [
+            f"Ingreso · {b.get_tipo_display()} ({b.carrera.codigo}) – "
+            f"{b.get_dia_semana_display()} {b.hora_inicio:%H:%M}–{b.hora_fin:%H:%M}"
+            for b in aula.bloques_ingreso.select_related('carrera')
         ]
+        aula.n_bloques = len(aula.usos)
     return render(request, 'horarios/admin_panel/aula/pendientes.html', {
         'pendientes': pendientes,
         'aprobadas': Aula.objects.filter(aprobada=True),
@@ -893,6 +1131,7 @@ def aula_vincular(request, pk):
         else:
             with transaction.atomic():
                 n = HorarioBloque.objects.filter(aula=aula).update(aula=destino)
+                n += BloqueIngreso.objects.filter(aula=aula).update(aula=destino)
                 propuesta = str(aula)
                 aula.delete()
             messages.success(request, f'"{propuesta}" se vinculó con "{destino}" '

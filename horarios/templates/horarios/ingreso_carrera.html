@@ -1,0 +1,55 @@
+{% extends 'horarios/base.html' %}
+{% block title %}Ingreso – {{ carrera.nombre }}{% endblock %}
+{% block extra_css %}{% include "horarios/_calendario_css.html" %}{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'home' %}">Carreras</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'ingreso_publico' %}">Ingreso</a></li>
+    <li class="breadcrumb-item active">{{ carrera.nombre }}</li>
+  </ol>
+</nav>
+
+<div class="mb-4">
+  <div class="text-uppercase small fw-semibold text-primary"><i class="bi bi-stars"></i> Ingreso</div>
+  <h1 class="h2 mb-1">{{ carrera.nombre }}</h1>
+  <span class="badge bg-secondary">{{ carrera.codigo }}</span>
+</div>
+
+<!-- Taller disciplinar (único día y horario) -->
+<div class="card shadow-sm mb-4 border-start border-4 border-success">
+  <div class="card-body d-flex flex-wrap align-items-center gap-3">
+    <i class="bi bi-people fs-2 text-success"></i>
+    <div>
+      <div class="fw-semibold">Taller disciplinar</div>
+      {% if taller %}
+        <div class="fs-5">{{ taller.get_dia_semana_display }} de {{ taller.hora_inicio|time:"H:i" }} a {{ taller.hora_fin|time:"H:i" }}</div>
+        {% if taller.aula %}<div class="text-muted small"><i class="bi bi-door-open"></i> {{ taller.aula }}</div>{% endif %}
+      {% else %}
+        <div class="text-muted">Día y horario a confirmar.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Curso de ingreso en Matemática -->
+<h2 class="h4 mb-3"><i class="bi bi-calculator"></i> Curso de ingreso en Matemática</h2>
+{% if matematica %}
+  <ul class="list-group shadow-sm mb-4" style="max-width: 640px;">
+    {% for b in matematica %}
+      <li class="list-group-item d-flex justify-content-between flex-wrap gap-2">
+        <span class="fw-semibold">{{ b.get_dia_semana_display }} · {{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}</span>
+        <span class="text-muted">{% if b.aula %}<i class="bi bi-door-open"></i> {{ b.aula }}{% else %}Aula a confirmar{% endif %}</span>
+      </li>
+    {% endfor %}
+  </ul>
+  {% if calendario %}{% include "horarios/_calendario_grilla.html" with cal=calendario %}{% endif %}
+{% else %}
+  <div class="alert alert-info"><i class="bi bi-info-circle"></i> Los horarios del curso de Matemática todavía no están cargados.</div>
+{% endif %}
+
+<div class="mt-4">
+  <a href="{% url 'ingreso_publico' %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> Elegir otra carrera</a>
+</div>
+{% endblock %}

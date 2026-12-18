@@ -1,0 +1,178 @@
+{% extends 'horarios/base.html' %}
+{% block title %}Plan de transición – {{ carrera.nombre }}{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'panel_dashboard' %}">Panel</a></li>
+    <li class="breadcrumb-item"><a href="{% url 'carrera_list_panel' %}">Carreras</a></li>
+    <li class="breadcrumb-item active">Plan de transición</li>
+  </ol>
+</nav>
+
+<h1 class="h2 mb-1"><i class="bi bi-arrow-left-right"></i> Plan de transición</h1>
+<p class="text-muted mb-4">
+  <strong>{{ carrera.nombre }}</strong> ({{ carrera.codigo }}) ·
+  Cada fila es un año calendario; en cada plan marcá qué años de la carrera se dictan ese año.
+  La fila del año en curso se aplica sola a los planes (y cambia sola al empezar cada año).
+</p>
+
+{% if errores %}
+  <div class="alert alert-danger">{% for e in errores %}<div>{{ e }}</div>{% endfor %}</div>
+{% endif %}
+
+{% if not planes %}
+  <div class="alert alert-warning">
+    Esta carrera todavía no tiene planes de estudios.
+    <a href="{% url 'plan_create' %}?carrera={{ carrera.pk }}">Creá un plan</a> primero.
+  </div>
+{% else %}
+
+  <!-- Qué se dicta este año -->
+  <div class="card shadow-sm mb-4" style="max-width: 760px;">
+    <div class="card-body py-2 small">
+      <i class="bi bi-calendar-check"></i> <strong>{{ anio_actual }}:</strong>
+      {% if vigente %}
+        {% for plan, anos in vigente %}
+          {{ plan.nombre_corto }}: {% for a in anos %}{{ a }}°{% if not forloop.last %}, {% endif %}{% empty %}ninguno{% endfor %}{% if not forloop.last %} · {% endif %}
+        {% endfor %}
+        <span class="text-muted">(según la fila {{ anio_actual }} de esta tabla)</span>
+      {% else %}
+        <span class="text-muted">
+          {% if transicion %}la tabla no tiene fila para {{ anio_actual }}, así que se usan los años marcados en cada plan.
+          {% else %}todavía no hay plan de transición guardado; abajo hay una propuesta con lo que se dicta hoy.{% endif %}
+        </span>
+      {% endif %}
+    </div>
+  </div>
+
+  <form method="post">
+    {% csrf_token %}
+    <div class="card shadow-sm mb-3">
+      <div class="table-responsive">
+        <table class="table align-middle mb-0" id="tabla-transicion">
+          <thead class="table-light">
+            <tr>
+              <th style="width: 9rem;">Año</th>
+              {% for p in planes %}
+                <th>{{ p.nombre_corto }}<div class="small text-muted fw-normal">años que se dictan</div></th>
+              {% endfor %}
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="filas">
+            {% for fila in filas %}
+              <tr class="{% if fila.actual %}table-primary{% endif %}">
+                <td>
+                  <input type="hidden" name="fila" value="{{ fila.clave }}">
+                  <input type="number" name="anio_{{ fila.clave }}" value="{{ fila.anio|default_if_none:'' }}"
+                         class="form-control form-control-sm" min="2000" max="2100" required aria-label="Año">
+                  {% if fila.actual %}<span class="badge bg-primary mt-1">año en curso</span>{% endif %}
+                </td>
+                {% for col in fila.columnas %}
+                  <td data-plan="{{ col.plan.pk }}">
+                    {% for a in col.anos %}
+                      <div class="form-check form-check-inline me-2">
+                        <input class="form-check-input" type="checkbox" name="dicta_{{ fila.clave }}_{{ col.plan.pk }}"
+                               value="{{ a.n }}" id="d_{{ fila.clave }}_{{ col.plan.pk }}_{{ a.n }}" {% if a.marcado %}checked{% endif %}>
+                        <label class="form-check-label small" for="d_{{ fila.clave }}_{{ col.plan.pk }}_{{ a.n }}">{{ a.n }}°</label>
+                      </div>
+                    {% endfor %}
+                  </td>
+                {% endfor %}
+                <td class="text-end">
+                  <button type="button" class="btn btn-sm btn-outline-danger quitar-fila" title="Quitar año"><i class="bi bi-trash"></i></button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer bg-transparent d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-outline-primary" id="agregar-anio">
+          <i class="bi bi-plus-lg"></i> Agregar año
+        </button>
+        <span class="small text-muted">
+          "Agregar año" propone el año siguiente: el plan que se está cerrando deja de dictar su año más bajo
+          y el plan nuevo suma el siguiente. Revisalo antes de guardar.
+        </span>
+      </div>
+    </div>
+
+    <div class="d-flex gap-2">
+      <button type="submit" class="btn btn-success"><i class="bi bi-check-lg"></i> Guardar</button>
+      <a href="{% url 'carrera_list_panel' %}" class="btn btn-secondary"><i class="bi bi-x"></i> Cancelar</a>
+    </div>
+  </form>
+
+  {% if transicion %}
+    <form method="post" action="{% url 'transicion_eliminar' carrera.pk %}" class="mt-4"
+          onsubmit="return confirm('¿Eliminar el plan de transición? Los planes conservan los años en dictado que tienen ahora.');">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i> Eliminar plan de transición</button>
+    </form>
+  {% endif %}
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{{ config_js|json_script:"config-transicion" }}
+<script>
+(function () {
+  const config = JSON.parse(document.getElementById('config-transicion').textContent);
+  const cuerpo = document.getElementById('filas');
+  const botonAgregar = document.getElementById('agregar-anio');
+  if (!cuerpo || !botonAgregar) return;
+  let contador = 0;
+
+  function conectarQuitar(fila) {
+    fila.querySelector('.quitar-fila').addEventListener('click', () => fila.remove());
+  }
+  cuerpo.querySelectorAll('tr').forEach(conectarQuitar);
+
+  function anosMarcados(fila, planId) {
+    return [...fila.querySelectorAll(`td[data-plan="${planId}"] input:checked`)].map(i => parseInt(i.value));
+  }
+
+  // Sugerencia para el año siguiente a partir de la última fila
+  function sugerir(anos) {
+    if (!anos.length) return [];
+    const min = Math.min(...anos), max = Math.max(...anos);
+    if (anos.includes(1)) {                       // plan que entra: suma el año siguiente
+      return max < config.duracion ? [...anos, max + 1] : anos;
+    }
+    return anos.filter(a => a !== min);           // plan que sale: deja de dictar el más bajo
+  }
+
+  botonAgregar.addEventListener('click', function () {
+    const filas = cuerpo.querySelectorAll('tr');
+    const ultima = filas[filas.length - 1];
+    const anioAnterior = ultima ? parseInt(ultima.querySelector('input[type=number]').value) : NaN;
+    const anio = isNaN(anioAnterior) ? config.anioActual : anioAnterior + 1;
+    const clave = 'n' + (contador++);
+
+    const tr = document.createElement('tr');
+    let html = `<td><input type="hidden" name="fila" value="${clave}">
+      <input type="number" name="anio_${clave}" value="${anio}" class="form-control form-control-sm"
+             min="2000" max="2100" required aria-label="Año"></td>`;
+    config.planes.forEach(planId => {
+      const marcados = ultima ? sugerir(anosMarcados(ultima, planId)) : [];
+      html += `<td data-plan="${planId}">`;
+      for (let n = 1; n <= config.duracion; n++) {
+        const id = `d_${clave}_${planId}_${n}`;
+        html += `<div class="form-check form-check-inline me-2">
+          <input class="form-check-input" type="checkbox" name="dicta_${clave}_${planId}" value="${n}" id="${id}"
+                 ${marcados.includes(n) ? 'checked' : ''}>
+          <label class="form-check-label small" for="${id}">${n}°</label></div>`;
+      }
+      html += '</td>';
+    });
+    html += `<td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger quitar-fila" title="Quitar año">
+      <i class="bi bi-trash"></i></button></td>`;
+    tr.innerHTML = html;
+    cuerpo.appendChild(tr);
+    conectarQuitar(tr);
+  });
+})();
+</script>
+{% endblock %}

@@ -269,3 +269,93 @@ class DirectorCarrera(models.Model):
 
     def __str__(self):
         return f"{self.usuario.username} → {self.carrera.nombre}"
+
+
+class PlanTransicion(models.Model):
+    """Qué años de cada plan de una carrera se dictan cada año calendario mientras
+    conviven un plan viejo y uno nuevo. La fila del año en curso se copia sola a los
+    años en dictado de cada plan (ver horarios/transicion.py)."""
+
+    carrera = models.OneToOneField(
+        Carrera, on_delete=models.CASCADE, related_name='plan_transicion', verbose_name='Carrera'
+    )
+    anio_aplicado = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name='Último año aplicado',
+        help_text='Año calendario cuya fila se copió por última vez a los planes.',
+    )
+    actualizado_el = models.DateTimeField(auto_now=True, verbose_name='Actualizado el')
+
+    class Meta:
+        verbose_name = 'Plan de transición'
+        verbose_name_plural = 'Planes de transición'
+
+    def __str__(self):
+        return f"Plan de transición de {self.carrera.nombre}"
+
+
+class TransicionDictado(models.Model):
+    """Una celda de la tabla: en el año calendario `anio`, qué años de `plan` se dictan."""
+
+    transicion = models.ForeignKey(
+        PlanTransicion, on_delete=models.CASCADE, related_name='celdas', verbose_name='Plan de transición'
+    )
+    anio = models.PositiveSmallIntegerField(verbose_name='Año calendario')
+    plan = models.ForeignKey(
+        PlanEstudio, on_delete=models.CASCADE, related_name='celdas_transicion', verbose_name='Plan de estudios'
+    )
+    dicta_ano_1 = models.BooleanField(default=False, verbose_name='1° año')
+    dicta_ano_2 = models.BooleanField(default=False, verbose_name='2° año')
+    dicta_ano_3 = models.BooleanField(default=False, verbose_name='3° año')
+    dicta_ano_4 = models.BooleanField(default=False, verbose_name='4° año')
+    dicta_ano_5 = models.BooleanField(default=False, verbose_name='5° año')
+
+    class Meta:
+        ordering = ['anio', 'plan__codigo', 'plan_id']
+        unique_together = [('transicion', 'anio', 'plan')]
+        verbose_name = 'Año de un plan de transición'
+        verbose_name_plural = 'Años de planes de transición'
+
+    def __str__(self):
+        anos = ', '.join(f'{a}°' for a in self.anos) or 'ninguno'
+        return f"{self.anio} · {self.plan.nombre_corto}: {anos}"
+
+    @property
+    def anos(self):
+        return [a for a in ANOS_POSIBLES if getattr(self, f'dicta_ano_{a}')]
+
+
+class BloqueIngreso(models.Model):
+    """Horarios del ingreso de cada carrera: el curso de Matemática (varios bloques, lo carga
+    Coordinación de ingreso) y el taller disciplinar (un único bloque, lo carga el director)."""
+
+    MATEMATICA = 'matematica'
+    TALLER = 'taller'
+    TIPO_CHOICES = [
+        (MATEMATICA, 'Curso de ingreso en Matemática'),
+        (TALLER, 'Taller disciplinar'),
+    ]
+
+    carrera = models.ForeignKey(
+        Carrera, on_delete=models.CASCADE, related_name='bloques_ingreso', verbose_name='Carrera'
+    )
+    tipo = models.CharField(max_length=20, choices=TIPO_CHOICES, verbose_name='Tipo')
+    dia_semana  = models.CharField(max_length=10, choices=HorarioBloque.DIA_CHOICES, verbose_name='Día')
+    hora_inicio = models.TimeField(verbose_name='Hora inicio')
+    hora_fin    = models.TimeField(verbose_name='Hora fin')
+    aula        = models.ForeignKey(
+        Aula, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='bloques_ingreso', verbose_name='Aula'
+    )
+
+    class Meta:
+        ordering = ['carrera__nombre', 'tipo', 'dia_semana', 'hora_inicio']
+        constraints = [
+            models.UniqueConstraint(fields=['carrera'], condition=models.Q(tipo='taller'),
+                                    name='un_taller_disciplinar_por_carrera'),
+        ]
+        verbose_name = 'Bloque de ingreso'
+        verbose_name_plural = 'Bloques de ingreso'
+
+    def __str__(self):
+        return (f"{self.carrera.codigo} · {self.get_tipo_display()} · "
+                f"{self.get_dia_semana_display()} {self.hora_inicio:%H:%M}–{self.hora_fin:%H:%M}")

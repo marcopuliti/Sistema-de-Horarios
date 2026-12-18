@@ -42,9 +42,17 @@
             {% endif %}
           {% endfor %}
         </div>
-        <div class="form-text">
-          Dos planes de la misma carrera pueden dictar el mismo año. Los años que la carrera no tiene se ignoran.
-        </div>
+        {% if form.dicta_por_transicion %}
+          <div class="alert alert-info small py-2 mt-2 mb-0">
+            <i class="bi bi-arrow-left-right"></i> Este año lo define el
+            <a href="{% url 'transicion_editar' object.carrera_id %}">plan de transición de la carrera</a>;
+            cambialo ahí.
+          </div>
+        {% else %}
+          <div class="form-text">
+            Dos planes de la misma carrera pueden dictar el mismo año. Los años que la carrera no tiene se ignoran.
+          </div>
+        {% endif %}
       </div>
 
       <div class="form-check mb-3">

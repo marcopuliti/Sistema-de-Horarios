@@ -2,7 +2,7 @@ from django import forms
 from django.forms import inlineformset_factory
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.models import User
-from .models import Carrera, Materia, Horario, HorarioBloque, Aula, DirectorCarrera, PlanEstudio
+from .models import Carrera, Materia, Horario, HorarioBloque, Aula, DirectorCarrera, PlanEstudio, BloqueIngreso
 
 
 BS_INPUT = {'class': 'form-control'}
@@ -54,10 +54,18 @@ class PlanEstudioForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.dicta_por_transicion = False
         if self.instance.pk:
             # Un plan con materias no se cambia de carrera
             self.fields['carrera'].disabled = True
             self.fields['es_por_defecto'].initial = self.instance.es_por_defecto
+            # Si el plan de transición define este año, los años en dictado salen de ahí
+            from .models import TransicionDictado
+            from .transicion import anio_actual
+            if TransicionDictado.objects.filter(plan=self.instance, anio=anio_actual()).exists():
+                self.dicta_por_transicion = True
+                for campo in ANOS_DICTADO:
+                    self.fields[campo].disabled = True
 
     def clean_codigo(self):
         codigo = (self.cleaned_data.get('codigo') or '').strip()
@@ -129,32 +137,19 @@ NUEVO = '__nuevo__'      # opción "otro…" de los desplegables de edificio, pl
 SIN_PLANTA = '__vacia__'  # aulas sin planta
 
 
-class HorarioBloqueForm(forms.ModelForm):
-    """Día, horario y aula de un bloque. El aula se elige en tres pasos (edificio → planta → aula)
-    y en cada paso se puede escribir uno nuevo. Un aula nueva se crea al guardar: si la propone
-    alguien que no es admin, queda pendiente de aprobación (ver Aula.buscar_o_proponer)."""
+class AulaCascadaMixin:
+    """Aula elegida en tres pasos (edificio → planta → aula) con la opción de escribir uno nuevo
+    en cada paso. Lo usan los bloques de horario y los de ingreso (mismo modelo de campos y
+    misma plantilla horario/_bloque_row.html). Un aula nueva se crea al guardar: si la propone
+    alguien que no es admin, queda pendiente de aprobación (Aula.buscar_o_proponer)."""
 
-    edificio       = forms.CharField(required=False)
-    edificio_nuevo = forms.CharField(required=False, max_length=100)
-    planta         = forms.CharField(required=False)
-    planta_nueva   = forms.CharField(required=False, max_length=50)
-    aula_elegida   = forms.CharField(required=False)
-    aula_nueva     = forms.CharField(required=False, max_length=100)
-
-    class Meta:
-        model = HorarioBloque
-        fields = ['dia_semana', 'hora_inicio', 'hora_fin']
-        widgets = {
-            'dia_semana':  forms.Select(attrs=BS_SELECT),
-            'hora_inicio': forms.TimeInput(attrs={**BS_INPUT, 'type': 'time'}),
-            'hora_fin':    forms.TimeInput(attrs={**BS_INPUT, 'type': 'time'}),
-        }
-
-    def __init__(self, *args, usuario=None, **kwargs):
-        super().__init__(*args, **kwargs)
+    def _iniciar_aula(self, usuario):
         self.usuario = usuario
         self._aula = None
         self._aula_a_proponer = None
+        for nombre, largo in (('edificio', None), ('edificio_nuevo', 100), ('planta', None),
+                              ('planta_nueva', 50), ('aula_elegida', None), ('aula_nueva', 100)):
+            self.fields[nombre] = forms.CharField(required=False, max_length=largo)
         aula = self.instance.aula if self.instance.pk else None
         if aula is not None:
             self.fields['edificio'].initial = aula.ubicacion
@@ -199,6 +194,26 @@ class HorarioBloqueForm(forms.ModelForm):
         return bloque
 
 
+_WIDGETS_BLOQUE = {
+    'dia_semana':  forms.Select(attrs=BS_SELECT),
+    'hora_inicio': forms.TimeInput(attrs={**BS_INPUT, 'type': 'time'}),
+    'hora_fin':    forms.TimeInput(attrs={**BS_INPUT, 'type': 'time'}),
+}
+
+
+class HorarioBloqueForm(AulaCascadaMixin, forms.ModelForm):
+    """Día, horario y aula de un bloque de una materia."""
+
+    class Meta:
+        model = HorarioBloque
+        fields = ['dia_semana', 'hora_inicio', 'hora_fin']
+        widgets = _WIDGETS_BLOQUE
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._iniciar_aula(usuario)
+
+
 HorarioBloqueFormSet = inlineformset_factory(
     Horario,
     HorarioBloque,
@@ -210,7 +225,52 @@ HorarioBloqueFormSet = inlineformset_factory(
 )
 
 
-ROL_CHOICES = [('director', 'Director de carrera'), ('admin', 'Administrador')]
+class BloqueIngresoForm(AulaCascadaMixin, forms.ModelForm):
+    """Día, horario y aula de un bloque de ingreso (curso de Matemática o taller disciplinar)."""
+
+    class Meta:
+        model = BloqueIngreso
+        fields = ['dia_semana', 'hora_inicio', 'hora_fin']
+        widgets = _WIDGETS_BLOQUE
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._iniciar_aula(usuario)
+
+    def clean(self):
+        cleaned = super().clean()
+        inicio, fin = cleaned.get('hora_inicio'), cleaned.get('hora_fin')
+        if inicio and fin and fin <= inicio:
+            self.add_error('hora_fin', 'La hora de fin tiene que ser posterior a la de inicio.')
+        return cleaned
+
+
+class _BloquesIngresoBaseFormSet(forms.BaseInlineFormSet):
+    """Solo los bloques de un tipo (`tipo`); los nuevos se guardan con ese tipo."""
+
+    def __init__(self, *args, tipo=None, **kwargs):
+        self.tipo = tipo
+        super().__init__(*args, **kwargs)
+
+    def get_queryset(self):
+        return super().get_queryset().filter(tipo=self.tipo)
+
+    def save_new(self, form, commit=True):
+        form.instance.tipo = self.tipo
+        return super().save_new(form, commit=commit)
+
+
+def bloques_ingreso_formset(tipo):
+    """Matemática: varios bloques. Taller disciplinar: uno solo."""
+    taller = tipo == BloqueIngreso.TALLER
+    return inlineformset_factory(
+        Carrera, BloqueIngreso, form=BloqueIngresoForm, formset=_BloquesIngresoBaseFormSet,
+        extra=1, can_delete=True, min_num=0, max_num=1 if taller else 1000, validate_max=taller,
+    )
+
+
+ROL_CHOICES = [('director', 'Director de carrera'), ('ingreso', 'Coordinación de ingreso'),
+               ('admin', 'Administrador')]
 
 
 class _UsuarioBaseForm(forms.ModelForm):
@@ -239,8 +299,13 @@ class _UsuarioBaseForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
-            es_admin = self.instance.is_superuser or self.instance.groups.filter(name='admin').exists()
-            self.fields['rol'].initial = 'admin' if es_admin else 'director'
+            grupos = set(self.instance.groups.values_list('name', flat=True))
+            if self.instance.is_superuser or 'admin' in grupos:
+                self.fields['rol'].initial = 'admin'
+            elif 'ingreso' in grupos:
+                self.fields['rol'].initial = 'ingreso'
+            else:
+                self.fields['rol'].initial = 'director'
             self.fields['carreras'].initial = list(
                 Carrera.objects.filter(directores__usuario=self.instance).values_list('pk', flat=True)
             )

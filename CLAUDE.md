@@ -47,6 +47,7 @@ python manage.py importar_materias --carrera 03025 --plan 13/08 --url "<page of 
 #   Names go through formatear_nombre ("ALGEBRA II" → "Algebra II", "de/y/la" lowercase).
 #   Materias imported before that fix have names like "Algebra Ii".
 python manage.py importar_directores directores.xlsx [--dry-run]  # .xlsx or .csv
+python manage.py aplicar_transiciones [--anio 2027]   # apply transition plans now (the site does it daily)
 python manage.py importar_aulas aulas.tsv [--dry-run]   # Edificio / Planta / Aula; .xlsx, .csv or .tsv
 #   Buildings are matched to existing ones by name or by dotted abbreviation ("Comedor Univ."; only words
 #   ending in "." are prefixes, so "Bloque I" never matches "Bloque II"); otherwise a new building is created.
@@ -98,6 +99,10 @@ Carrera (codigo unique, duracion_anos 3|4|5; plan_por_defecto FK→PlanEstudio, 
 Aula (ubicacion = building, planta = floor, both free text; nombre; unique together;
       aprobada, creada_por, creada_el for classrooms proposed from the schedule form)
 DirectorCarrera (usuario, carrera) unique together — directors edit every materia of their carrera
+PlanTransicion (OneToOne carrera; anio_aplicado)
+└── TransicionDictado (FK transicion; anio = calendar year; FK plan; dicta_ano_1..5) unique (transicion, anio, plan)
+BloqueIngreso (FK carrera; tipo 'matematica' | 'taller'; dia_semana; hora_inicio/fin; aula FK, nullable)
+      — at most one 'taller' per carrera (conditional UniqueConstraint)
 ```
 
 - **Materias belong to a plan, not to a carrera.** `Materia.carrera` and `Materia.carrera_id` are
@@ -130,6 +135,15 @@ DirectorCarrera (usuario, carrera) unique together — directors edit every mate
   form explicitly, because Django's changelist ignores `ModelAdmin.form`. The first plan of a new carrera
   (`carrera_create`, `actualizar_carreras`, `importar_materias`) becomes its `plan_por_defecto`. Migrations
   0018–0019 moved the earlier `PlanEstudio.por_defecto` boolean into this FK.
+- **Transition plans** (`PlanTransicion`): a table with one row per calendar year and one column per plan,
+  saying which years of each plan are taught that year. `horarios/transicion.py` →
+  `aplicar_planes_de_transicion(anio=None, carrera=None)` copies the current year's row into each plan's
+  `dicta_ano_N`. Plans with no cell that year, and carreras with no row for that year, are left alone. It runs when the
+  table is saved (`transicion_editar`, `/panel/carreras/<id>/transicion/`, or the Django admin) and once a day
+  per process through `AplicarTransicionesMiddleware`, keyed in the default LocMem cache, so years
+  switch by themselves on January 1. While a transition row exists for the current year, `PlanEstudioForm` disables the
+  `dicta_ano_N` checkboxes. In tests, call `aplicar_planes_de_transicion(anio=...)` directly, and use `cache.clear()`
+  to exercise the middleware.
 - Exactly one `Horario` per `Materia`, accessed as `materia.horario` (raises if missing —
   views use `getattr(materia, 'horario', None)` or `hasattr`).
 - `cuatrimestre == 3` (Anual) materias are shown in **both** semesters of the public calendar.
@@ -138,7 +152,8 @@ DirectorCarrera (usuario, carrera) unique together — directors edit every mate
 
 ## Roles and permissions
 
-There are only two roles, both Django `Group`s: `admin` and `director`. Superusers count as admin. The
+There are three roles, all Django `Group`s: `admin`, `director` and `ingreso` (Coordinación de ingreso, migration 0025).
+Superusers count as admin. The
 `editor` and `manager` roles, per-materia assignments (`MateriaAsignacion`), `PerfilEditor` and the
 `importar_docentes`/`plantilla_docentes` commands were removed on 2026-12-18 by migrations 0022–0023.
 Assignments are **whole careers** (`DirectorCarrera`), chosen in the user form. Helpers are in `horarios/decorators.py`:
@@ -146,7 +161,9 @@ Assignments are **whole careers** (`DirectorCarrera`), chosen in the user form. 
 | Decorator / helper | Allows |
 |---|---|
 | `admin_required`, `is_admin` | superuser or `admin` group |
-| `director_or_admin_required` | admin or `director` (any panel user) |
+| `director_or_admin_required` | admin or `director` (regular schedules) |
+| `panel_required` | admin, `director` or `ingreso` (dashboard, ingreso views) |
+| `puede_editar_ingreso(user, carrera, tipo)` | Matemática: admin or `ingreso`. Taller: admin or that carrera's director |
 | `puede_editar_materia(user, materia)` | admin, or director of the materia's carrera |
 | `filtro_materias_editables(user)` | `Q` over `Materia` for the same rule (directors) |
 
@@ -158,9 +175,16 @@ change or add views:
   that carrera. In `horario_materia_list` the carrera dropdown only lists the director's careers, and it is
   preselected when there is only one.
 - Only admins manage users (`/panel/usuarios/`). `_UsuarioBaseForm` in `forms.py` has a role field
-  (Director de carrera or Administrador) and "Carreras asignadas" checkboxes, synced to `DirectorCarrera`. A director needs at least
+  (Director de carrera, Coordinación de ingreso or Administrador) and "Carreras asignadas" checkboxes, used by directors only, synced to `DirectorCarrera`. A director needs at least
   one career, and switching a user to admin deletes their `DirectorCarrera` rows. Admins can't delete themselves.
 - Careers, plans, materias, aulas, users and reports are admin-only.
+- **Ingreso** (entry course) is not a Carrera row, so it stays out of reports, exports and counts. It is a highlighted full-width
+  box on the public home linking to `/ingreso/` (pick a carrera) and then `/ingreso/<id>/`, which shows that carrera's
+  Matemática blocks as a list plus a weekly grid, and its single taller disciplinar. In the panel, `/panel/ingreso/` shows the
+  status per carrera and `/panel/ingreso/<id>/<matematica|taller>/` edits the blocks (`ingreso_editar`). It reuses
+  `_bloque_row.html` and `_aula_cascada_js.html` with prefix `bloques`, and `data-max="1"` caps the taller at one row.
+  Saving Matemática can copy the same blocks to other carreras (`copiar_a`). `aula_vincular` and the pending
+  classroom list also cover `BloqueIngreso`.
 - **Proposed classrooms**: any panel user can propose a new building, floor or classroom from the schedule
   form. If the user isn't an admin, the classroom is created with `aprobada=False` and the horario uses it right
   away. Admins review proposals at `/panel/aulas/pendientes/` (`aula_pendiente_list`): `aula_aceptar` sets
@@ -188,7 +212,10 @@ change or add views:
   proposed in `save()`. Each row is rendered by `horario/_bloque_row.html`, for existing forms and for
   `formset.empty_form` alike; the JS clones the latter and fills the selects from the `aulas-data`
   JSON. Removing a new row only drops it from the DOM; `TOTAL_FORMS` is left alone, because empty forms are ignored.
-  `horario_editar` saves the horario and its bloques in one transaction.
+  `horario_editar` saves the horario and its bloques in one transaction. The classroom cascade lives in
+  `AulaCascadaMixin` (fields added in `_iniciar_aula`), shared by `HorarioBloqueForm` and `BloqueIngresoForm`. Its JS is
+  `horario/_aula_cascada_js.html`. The weekly-grid CSS is `_calendario_css.html` (used by `carrera_detail` and the ingreso
+  page), and `_calendario_grilla.html` renders a grid dict built by `_posicionar`.
 - Calendar layout (`carrera_detail`, `aula_detail`) is computed **server-side**: 80 px per hour
   (`_CAL_PX_PER_HOUR`), minimum block height 28 px, and colors cycle through `cal-*` CSS classes
   defined inline in each of those two templates (not in `custom.css`). `carrera_detail` uses the
@@ -217,5 +244,5 @@ change or add views:
   (code → plan URL). The README says there are 29 careers. Treat `actualizar_carreras` as the current source of durations.
 - `MIDDLEWARE` lists `SecurityMiddleware` twice. `requirements.txt` lists both `psycopg` and
   `psycopg2-binary`, and lists `python-decouple` twice.
-- The README is outdated: it still describes editor/manager roles and predates plans, classrooms and reports.
+- The README is outdated: it still describes editor/manager roles and predates plans, classrooms, ingreso and reports.
 - `ToDos.txt` holds the backlog: accent-insensitive search, email notifications, classroom capacity.

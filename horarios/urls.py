@@ -7,6 +7,8 @@ urlpatterns = [
     path('carrera/<int:pk>/', views.carrera_detail, name='carrera_detail'),
     path('carrera/<int:pk>/plan/', views.plan_estudio, name='plan_estudio'),
     path('aulas/', views.aula_list, name='aula_list'),
+    path('ingreso/', views.ingreso_publico, name='ingreso_publico'),
+    path('ingreso/<int:pk>/', views.ingreso_carrera, name='ingreso_carrera'),
     path('aulas/<int:pk>/', views.aula_detail, name='aula_detail'),
 
     # Panel dashboard
@@ -22,12 +24,18 @@ urlpatterns = [
     path('panel/carreras/nueva/', views.carrera_create, name='carrera_create'),
     path('panel/carreras/<int:pk>/editar/', views.carrera_edit, name='carrera_edit'),
     path('panel/carreras/<int:pk>/eliminar/', views.carrera_delete, name='carrera_delete'),
+    path('panel/carreras/<int:pk>/transicion/', views.transicion_editar, name='transicion_editar'),
+    path('panel/carreras/<int:pk>/transicion/eliminar/', views.transicion_eliminar, name='transicion_eliminar'),
 
     # Materias (solo admin)
     path('panel/materias/', views.materia_list_panel, name='materia_list_panel'),
     path('panel/materias/nueva/', views.materia_create, name='materia_create'),
     path('panel/materias/<int:pk>/editar/', views.materia_edit, name='materia_edit'),
     path('panel/materias/<int:pk>/eliminar/', views.materia_delete, name='materia_delete'),
+
+    # Ingreso: curso de Matemática (Coordinación de ingreso) y taller disciplinar (directores)
+    path('panel/ingreso/', views.ingreso_panel, name='ingreso_panel'),
+    path('panel/ingreso/<int:pk>/<str:tipo>/', views.ingreso_editar, name='ingreso_editar'),
 
     # Planes de estudios (solo admin)
     path('panel/planes/', views.plan_list_panel, name='plan_list_panel'),

@@ -92,6 +92,14 @@
     </div>
     <div class="col-md-4">
       <div class="card shadow-sm">
+        <div class="card-header"><i class="bi bi-stars"></i> Ingreso</div>
+        <div class="card-body d-flex gap-2">
+          <a href="{% url 'ingreso_panel' %}" class="btn btn-outline-primary btn-sm">Matemática y talleres</a>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card shadow-sm">
         <div class="card-header"><i class="bi bi-journals"></i> Planes de estudios <span class="badge bg-secondary">{{ total_planes }}</span></div>
         <div class="card-body d-flex gap-2">
           <a href="{% url 'plan_list_panel' %}" class="btn btn-outline-primary btn-sm">Ver todos</a>
@@ -133,6 +141,34 @@
         </div>
       </div>
     </div>
+  </div>
+
+{% elif is_ingreso_user %}
+  <!-- Coordinación de ingreso: curso de Matemática de todas las carreras -->
+  <div class="alert alert-info">
+    <i class="bi bi-info-circle"></i> Desde acá cargás los horarios del <strong>curso de ingreso en Matemática</strong>
+    de cada carrera. Si varias carreras comparten horario, al guardar podés copiarlo a las demás.
+  </div>
+  <div class="table-responsive shadow-sm">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-dark"><tr><th>Carrera</th><th>Curso de Matemática</th><th></th></tr></thead>
+      <tbody>
+        {% for c in carreras_ingreso %}
+          <tr>
+            <td><span class="badge bg-secondary">{{ c.codigo }}</span> {{ c.nombre }}</td>
+            <td class="small">
+              {% for b in c.matematica %}<div>{{ b.get_dia_semana_display }} {{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}{% if b.aula %} · {{ b.aula }}{% endif %}</div>
+              {% empty %}<span class="text-warning">Sin cargar</span>{% endfor %}
+            </td>
+            <td class="text-end">
+              <a href="{% url 'ingreso_editar' c.pk 'matematica' %}" class="btn btn-sm btn-outline-primary">
+                <i class="bi bi-pencil"></i> {% if c.matematica %}Editar{% else %}Cargar{% endif %}
+              </a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 
 {% elif is_director_user %}
@@ -178,6 +214,16 @@
                 {% endfor %}
               </ul>
             {% endif %}
+          </div>
+          <div class="card-body border-top py-2 small d-flex justify-content-between align-items-center gap-2">
+            <span>
+              <i class="bi bi-stars text-success"></i> <strong>Taller disciplinar (ingreso):</strong>
+              {% if c.taller %}{{ c.taller.get_dia_semana_display }} {{ c.taller.hora_inicio|time:"H:i" }}–{{ c.taller.hora_fin|time:"H:i" }}
+              {% else %}<span class="text-warning">sin cargar</span>{% endif %}
+            </span>
+            <a href="{% url 'ingreso_editar' c.pk 'taller' %}" class="btn btn-sm btn-outline-success text-nowrap">
+              {% if c.taller %}Editar{% else %}Cargar{% endif %}
+            </a>
           </div>
           <div class="card-footer bg-transparent d-flex gap-2">
             <a href="{% url 'horario_materia_list' %}?carrera={{ c.pk }}" class="btn btn-primary btn-sm flex-fill">

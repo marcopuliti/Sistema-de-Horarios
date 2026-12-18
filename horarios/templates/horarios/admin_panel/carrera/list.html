@@ -46,6 +46,9 @@
               <a href="{% url 'plan_list_panel' %}?carrera={{ c.pk }}" class="btn btn-sm btn-outline-primary" title="Planes de estudios">
                 <i class="bi bi-journals"></i>
               </a>
+              <a href="{% url 'transicion_editar' c.pk %}" class="btn btn-sm btn-outline-primary" title="Plan de transición">
+                <i class="bi bi-arrow-left-right"></i>
+              </a>
               <a href="{% url 'carrera_edit' c.pk %}" class="btn btn-sm btn-outline-secondary">
                 <i class="bi bi-pencil"></i>
               </a>

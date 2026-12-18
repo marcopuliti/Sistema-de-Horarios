@@ -6,7 +6,7 @@ from django.db.models import Count
 
 from .models import (
     Aula, Carrera, DirectorCarrera, Horario, HorarioBloque, Materia,
-    PlanEstudio,
+    PlanEstudio, PlanTransicion, TransicionDictado, BloqueIngreso,
 )
 
 admin.site.site_header = "Sistema de Horarios – Administración"
@@ -315,3 +315,38 @@ class DirectorCarreraAdmin(admin.ModelAdmin):
     def en_grupo_director(self, obj):
         # Sin el grupo, el vínculo no da permisos (ver decorators.puede_editar_materia)
         return any(g.name == 'director' for g in obj.usuario.groups.all())
+
+
+class TransicionDictadoInline(admin.TabularInline):
+    model = TransicionDictado
+    extra = 0
+    fields = ('anio', 'plan', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == 'plan':
+            kwargs['queryset'] = PlanEstudio.objects.select_related('carrera')
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(PlanTransicion)
+class PlanTransicionAdmin(admin.ModelAdmin):
+    """Más cómodo desde el panel (/panel/carreras/<id>/transicion/), con una fila por año."""
+    list_display = ('carrera', 'anio_aplicado', 'actualizado_el')
+    list_select_related = ('carrera',)
+    autocomplete_fields = ('carrera',)
+    readonly_fields = ('anio_aplicado', 'actualizado_el')
+    inlines = [TransicionDictadoInline]
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        from .transicion import aplicar_planes_de_transicion
+        aplicar_planes_de_transicion(carrera=form.instance.carrera)
+
+
+@admin.register(BloqueIngreso)
+class BloqueIngresoAdmin(admin.ModelAdmin):
+    """Más cómodo desde el panel (/panel/ingreso/)."""
+    list_display = ('carrera', 'tipo', 'dia_semana', 'hora_inicio', 'hora_fin', 'aula')
+    list_filter = ('tipo', 'carrera')
+    list_select_related = ('carrera', 'aula')
+    autocomplete_fields = ('carrera', 'aula')

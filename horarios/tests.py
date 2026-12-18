@@ -955,3 +955,266 @@ class AulasPropuestasTests(TestCase):
 
         self.client.force_login(User.objects.create_superuser('root.aulas', 'r@example.com', 'x'))
         self.assertEqual(self.client.get(reverse('admin:horarios_aula_changelist'), {'aprobada__exact': '0'}).status_code, 200)
+
+
+class PlanTransicionTests(TestCase):
+    """Ejemplo de Electrónica: 13/08 se va cerrando y 6/24 se va abriendo."""
+
+    def setUp(self):
+        from .models import PlanTransicion, TransicionDictado
+        self.carrera = Carrera.objects.create(nombre='Electrónica Transición', codigo='TRA01', duracion_anos=5)
+        self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='13/08')
+        self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
+        self.transicion = PlanTransicion.objects.create(carrera=self.carrera)
+        tabla = {
+            2026: ({2, 3, 4, 5}, {1, 2}),
+            2027: ({3, 4, 5}, {1, 2, 3}),
+            2028: ({4, 5}, {1, 2, 3, 4}),
+        }
+        for anio, (viejo, nuevo) in tabla.items():
+            for plan, anos in ((self.viejo, viejo), (self.nuevo, nuevo)):
+                TransicionDictado.objects.create(transicion=self.transicion, anio=anio, plan=plan,
+                                                 **{f'dicta_ano_{n}': n in anos for n in range(1, 6)})
+        self.admin = User.objects.create_user('admin.tra', password='x')
+        self.admin.groups.add(Group.objects.get(name='admin'))
+
+    def _anos(self):
+        self.viejo.refresh_from_db()
+        self.nuevo.refresh_from_db()
+        return self.viejo.anos_dictados, self.nuevo.anos_dictados
+
+    def test_aplica_la_fila_de_cada_anio(self):
+        from .transicion import aplicar_planes_de_transicion
+        aplicar_planes_de_transicion(anio=2026)
+        self.assertEqual(self._anos(), ([2, 3, 4, 5], [1, 2]))
+        aplicar_planes_de_transicion(anio=2027)
+        self.assertEqual(self._anos(), ([3, 4, 5], [1, 2, 3]))
+        self.assertEqual(aplicar_planes_de_transicion(anio=2028), 2)
+        self.assertEqual(self._anos(), ([4, 5], [1, 2, 3, 4]))
+        self.transicion.refresh_from_db()
+        self.assertEqual(self.transicion.anio_aplicado, 2028)
+
+        # Sin fila para ese año: no se toca nada
+        self.assertEqual(aplicar_planes_de_transicion(anio=2035), 0)
+        self.assertEqual(self._anos(), ([4, 5], [1, 2, 3, 4]))
+
+        # El comando hace lo mismo
+        out = io.StringIO()
+        call_command('aplicar_transiciones', '--anio', '2026', stdout=out)
+        self.assertIn('2 plan(es) actualizado(s)', out.getvalue())
+        self.assertEqual(self._anos(), ([2, 3, 4, 5], [1, 2]))
+
+        # El calendario público usa lo aplicado: 1° año solo con el plan nuevo
+        m_viejo = Materia.objects.create(plan=self.viejo, nombre='Viejo Primero', ano=1, cuatrimestre=1)
+        m_nuevo = Materia.objects.create(plan=self.nuevo, nombre='Nuevo Primero', ano=1, cuatrimestre=1)
+        for m in (m_viejo, m_nuevo):
+            h = Horario.objects.create(materia=m, primer_dia_actividades=datetime.date(2026, 3, 9))
+            HorarioBloque.objects.create(horario=h, dia_semana='lunes', hora_inicio=datetime.time(8), hora_fin=datetime.time(10))
+        resp = self.client.get(reverse('carrera_detail', args=[self.carrera.pk]), {'ano': 1})
+        self.assertContains(resp, 'Nuevo Primero')
+        self.assertNotContains(resp, 'Viejo Primero')
+
+    def test_cambia_solo_una_vez_por_dia(self):
+        from django.core.cache import cache
+        from .models import TransicionDictado
+        from .transicion import anio_actual
+        actual = anio_actual()
+        TransicionDictado.objects.filter(transicion=self.transicion).delete()
+        TransicionDictado.objects.create(transicion=self.transicion, anio=actual, plan=self.viejo,
+                                         dicta_ano_4=True, dicta_ano_5=True)
+        cache.clear()
+        self.client.get(reverse('home'))  # cualquier página dispara la aplicación diaria
+        self.viejo.refresh_from_db()
+        self.assertEqual(self.viejo.anos_dictados, [4, 5])
+
+    def test_tabla_en_el_panel(self):
+        from .models import TransicionDictado
+        from .transicion import anio_actual
+        actual = anio_actual()
+        self.client.force_login(self.admin)
+        url = reverse('transicion_editar', args=[self.carrera.pk])
+        resp = self.client.get(url)
+        self.assertContains(resp, 'Plan 13/08')
+        self.assertContains(resp, 'Plan 6/24')
+        self.assertEqual([f['anio'] for f in resp.context['filas']], [2026, 2027, 2028])
+        self.assertContains(self.client.get(reverse('carrera_list_panel')), url)
+
+        # Guardar: una fila para el año en curso y otra para el siguiente
+        datos = {
+            'fila': ['a', 'b'],
+            'anio_a': str(actual), f'dicta_a_{self.viejo.pk}': ['2', '3', '4', '5'], f'dicta_a_{self.nuevo.pk}': ['1'],
+            'anio_b': str(actual + 1), f'dicta_b_{self.viejo.pk}': ['3', '4', '5'], f'dicta_b_{self.nuevo.pk}': ['1', '2'],
+        }
+        resp = self.client.post(url, datos)
+        self.assertRedirects(resp, url)
+        self.assertEqual(TransicionDictado.objects.filter(transicion__carrera=self.carrera).count(), 4)
+        self.assertEqual(self._anos(), ([2, 3, 4, 5], [1]))  # se aplicó la fila del año en curso
+        resp = self.client.get(url)
+        self.assertContains(resp, 'año en curso')
+        self.assertContains(resp, 'según la fila')
+
+        # El formulario del plan bloquea los años (los define la transición)
+        resp = self.client.get(reverse('plan_edit', args=[self.viejo.pk]))
+        self.assertTrue(resp.context['form'].dicta_por_transicion)
+        self.assertTrue(resp.context['form'].fields['dicta_ano_1'].disabled)
+
+        # Validaciones: años repetidos o vacíos
+        resp = self.client.post(url, {**datos, 'anio_b': str(actual)})
+        self.assertContains(resp, 'Hay años repetidos')
+        resp = self.client.post(url, {**datos, 'anio_b': ''})
+        self.assertContains(resp, 'año válido')
+        resp = self.client.post(url, {})
+        self.assertContains(resp, 'Agregá al menos un año')
+        self.assertEqual(TransicionDictado.objects.filter(transicion__carrera=self.carrera).count(), 4)
+
+        # Eliminar: los planes conservan lo que tenían
+        self.client.post(reverse('transicion_eliminar', args=[self.carrera.pk]))
+        self.assertFalse(TransicionDictado.objects.filter(transicion__carrera=self.carrera).exists())
+        self.assertEqual(self._anos(), ([2, 3, 4, 5], [1]))
+
+    def test_sin_transicion_propone_lo_actual_y_permisos(self):
+        otra = Carrera.objects.create(nombre='Sin Transición', codigo='TRA02', duracion_anos=3)
+        PlanEstudio.objects.create(carrera=otra, codigo='1/20', dicta_ano_3=False)
+        self.client.force_login(self.admin)
+        resp = self.client.get(reverse('transicion_editar', args=[otra.pk]))
+        self.assertContains(resp, 'todavía no hay plan de transición')
+        fila = resp.context['filas'][0]
+        self.assertEqual([a['n'] for a in fila['columnas'][0]['anos'] if a['marcado']], [1, 2])
+
+        director = User.objects.create_user('dir.tra', password='x')
+        director.groups.add(Group.objects.get(name='director'))
+        self.client.force_login(director)
+        self.assertEqual(self.client.get(reverse('transicion_editar', args=[self.carrera.pk])).status_code, 403)
+
+        self.client.force_login(User.objects.create_superuser('root.tra', 'r@example.com', 'x'))
+        self.assertEqual(self.client.get(reverse('admin:horarios_plantransicion_changelist')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('admin:horarios_plantransicion_change',
+                                                 args=[self.transicion.pk])).status_code, 200)
+
+
+class IngresoTests(TestCase):
+    def setUp(self):
+        from .models import BloqueIngreso
+        self.BloqueIngreso = BloqueIngreso
+        self.elec = Carrera.objects.create(nombre='Ingeniería Electrónica Ing', codigo='ING01', duracion_anos=5)
+        self.comp = Carrera.objects.create(nombre='Ingeniería en Computación Ing', codigo='ING02', duracion_anos=5)
+        self.aula = Aula.objects.create(ubicacion='Bloque I', planta='Planta baja', nombre='Aula 36')
+        self.admin = User.objects.create_user('admin.ing', password='x')
+        self.admin.groups.add(Group.objects.get(name='admin'))
+        self.coord = User.objects.create_user('coord.ing', password='x')
+        self.coord.groups.add(Group.objects.get(name='ingreso'))
+        self.director = User.objects.create_user('dir.ing', password='x')
+        self.director.groups.add(Group.objects.get(name='director'))
+        DirectorCarrera.objects.create(usuario=self.director, carrera=self.elec)
+
+    def _post(self, carrera, tipo, filas, **extra):
+        datos = {'bloques-TOTAL_FORMS': str(len(filas)), 'bloques-INITIAL_FORMS': '0',
+                 'bloques-MIN_NUM_FORMS': '0', 'bloques-MAX_NUM_FORMS': '1000', **extra}
+        for i, fila in enumerate(filas):
+            datos.update({f'bloques-{i}-{k}': v for k, v in fila.items()})
+        return self.client.post(reverse('ingreso_editar', args=[carrera.pk, tipo]), datos)
+
+    def _fila(self, dia='lunes', inicio='08:00', fin='10:00', **aula):
+        return {'dia_semana': dia, 'hora_inicio': inicio, 'hora_fin': fin,
+                **(aula or {'edificio': 'Bloque I', 'planta': 'Planta baja', 'aula_elegida': str(self.aula.pk)})}
+
+    def test_paginas_publicas(self):
+        resp = self.client.get(reverse('home'))
+        self.assertContains(resp, 'Ver horarios de ingreso')
+        html = resp.content.decode()
+        self.assertLess(html.index(reverse('ingreso_publico')), html.index('ING01'))  # por encima de las carreras
+
+        resp = self.client.get(reverse('ingreso_publico'))
+        self.assertContains(resp, reverse('ingreso_carrera', args=[self.elec.pk]))
+        resp = self.client.get(reverse('ingreso_carrera', args=[self.elec.pk]))
+        self.assertContains(resp, 'Día y horario a confirmar')
+        self.assertContains(resp, 'todavía no están cargados')
+
+        self.BloqueIngreso.objects.create(carrera=self.elec, tipo='matematica', dia_semana='lunes',
+                                          hora_inicio=datetime.time(8), hora_fin=datetime.time(11), aula=self.aula)
+        self.BloqueIngreso.objects.create(carrera=self.elec, tipo='taller', dia_semana='viernes',
+                                          hora_inicio=datetime.time(14), hora_fin=datetime.time(16))
+        resp = self.client.get(reverse('ingreso_carrera', args=[self.elec.pk]))
+        self.assertContains(resp, 'Viernes de 14:00 a 16:00')
+        self.assertContains(resp, 'Lunes · 08:00–11:00')
+        self.assertContains(resp, 'Bloque I – Planta baja – Aula 36')
+        self.assertContains(resp, 'cal-block')  # grilla semanal
+
+    def test_coordinacion_carga_matematica_y_copia(self):
+        self.client.force_login(self.coord)
+        resp = self.client.get(reverse('panel_dashboard'))
+        self.assertContains(resp, 'curso de ingreso en Matemática')
+        self.assertContains(resp, reverse('ingreso_editar', args=[self.comp.pk, 'matematica']))
+
+        resp = self._post(self.elec, 'matematica', [self._fila(), self._fila(dia='miercoles')],
+                          copiar_a=[str(self.comp.pk)])
+        self.assertRedirects(resp, reverse('ingreso_panel'))
+        for carrera in (self.elec, self.comp):
+            bloques = self.BloqueIngreso.objects.filter(carrera=carrera, tipo='matematica')
+            self.assertEqual(sorted(b.dia_semana for b in bloques), ['lunes', 'miercoles'])
+            self.assertTrue(all(b.aula == self.aula for b in bloques))
+
+        # No puede el taller ni los horarios de materias
+        self.assertEqual(self.client.get(reverse('ingreso_editar', args=[self.elec.pk, 'taller'])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('horario_materia_list')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('ingreso_editar', args=[self.elec.pk, 'otro'])).status_code, 404)
+
+    def test_director_carga_un_unico_taller(self):
+        self.client.force_login(self.director)
+        resp = self.client.get(reverse('panel_dashboard'))
+        self.assertContains(resp, 'Taller disciplinar (ingreso)')
+        self.assertEqual(self.client.get(reverse('ingreso_editar', args=[self.elec.pk, 'matematica'])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('ingreso_editar', args=[self.comp.pk, 'taller'])).status_code, 403)
+
+        resp = self.client.get(reverse('ingreso_editar', args=[self.elec.pk, 'taller']))
+        self.assertContains(resp, 'data-max="1"')
+        resp = self._post(self.elec, 'taller', [self._fila(dia='viernes', inicio='14:00', fin='16:00')])
+        self.assertRedirects(resp, reverse('ingreso_panel'))
+        taller = self.BloqueIngreso.objects.get(carrera=self.elec, tipo='taller')
+        self.assertEqual(taller.dia_semana, 'viernes')
+
+        # Dos talleres: no
+        resp = self._post(self.elec, 'taller', [self._fila(), self._fila(dia='martes')])
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.BloqueIngreso.objects.filter(carrera=self.elec, tipo='taller').count(), 1)
+
+        # Hora de fin anterior a la de inicio
+        resp = self._post(self.comp, 'taller', [self._fila()])  # carrera ajena: 403
+        self.assertEqual(resp.status_code, 403)
+        self.client.force_login(self.admin)
+        resp = self._post(self.comp, 'taller', [self._fila(inicio='10:00', fin='09:00')])
+        self.assertContains(resp, 'posterior a la de inicio')
+
+    def test_un_taller_por_carrera_en_la_base(self):
+        from django.db import IntegrityError, transaction
+        self.BloqueIngreso.objects.create(carrera=self.elec, tipo='taller', dia_semana='lunes',
+                                          hora_inicio=datetime.time(8), hora_fin=datetime.time(9))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self.BloqueIngreso.objects.create(carrera=self.elec, tipo='taller', dia_semana='martes',
+                                              hora_inicio=datetime.time(8), hora_fin=datetime.time(9))
+
+    def test_aula_propuesta_desde_ingreso_y_vincular(self):
+        self.client.force_login(self.coord)
+        self._post(self.elec, 'matematica', [self._fila(edificio='Bloque I', planta='Planta baja',
+                                                        aula_elegida='__nuevo__', aula_nueva='Aula 36 bis')])
+        propuesta = self.BloqueIngreso.objects.get(carrera=self.elec).aula
+        self.assertFalse(propuesta.aprobada)
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse('aula_pendiente_list')), 'Ingreso · Curso de ingreso en Matemática')
+        self.client.post(reverse('aula_vincular', args=[propuesta.pk]), {'destino': self.aula.pk})
+        self.assertEqual(self.BloqueIngreso.objects.get(carrera=self.elec).aula, self.aula)
+
+    def test_alta_de_usuario_de_coordinacion(self):
+        self.client.force_login(self.admin)
+        resp = self.client.post(reverse('usuario_create'), {
+            'username': 'coordinadora', 'email': 'coord@example.com', 'password1': 'Clave-Ingreso-2026',
+            'password2': 'Clave-Ingreso-2026', 'rol': 'ingreso',
+        })
+        self.assertRedirects(resp, reverse('usuario_list'))
+        u = User.objects.get(username='coordinadora')
+        self.assertEqual(list(u.groups.values_list('name', flat=True)), ['ingreso'])
+        self.assertContains(self.client.get(reverse('usuario_list')), 'coordinación de ingreso')
+        resp = self.client.get(reverse('usuario_edit', args=[u.pk]))
+        self.assertEqual(resp.context['form']['rol'].value(), 'ingreso')
+        self.client.force_login(User.objects.create_superuser('root.ing', 'r@example.com', 'x'))
+        self.assertEqual(self.client.get(reverse('admin:horarios_bloqueingreso_changelist')).status_code, 200)

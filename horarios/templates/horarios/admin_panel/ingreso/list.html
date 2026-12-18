@@ -1,0 +1,63 @@
+{% extends 'horarios/base.html' %}
+{% block title %}Ingreso – Panel{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb" class="mb-3">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'panel_dashboard' %}">Panel</a></li>
+    <li class="breadcrumb-item active">Ingreso</li>
+  </ol>
+</nav>
+
+<div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+  <h1 class="h2 mb-0"><i class="bi bi-stars"></i> Ingreso</h1>
+  <a href="{% url 'ingreso_publico' %}" class="btn btn-outline-secondary btn-sm" target="_blank">
+    <i class="bi bi-box-arrow-up-right"></i> Ver la página pública
+  </a>
+</div>
+<p class="text-muted mb-4">
+  El <strong>curso de ingreso en Matemática</strong> lo carga Coordinación de ingreso;
+  el <strong>taller disciplinar</strong> (un único día y horario) lo carga el director de cada carrera.
+</p>
+
+<div class="table-responsive shadow-sm">
+  <table class="table table-hover align-middle mb-0">
+    <thead class="table-dark">
+      <tr><th>Carrera</th><th>Curso de Matemática</th><th>Taller disciplinar</th></tr>
+    </thead>
+    <tbody>
+      {% for c in carreras %}
+        <tr>
+          <td><span class="badge bg-secondary">{{ c.codigo }}</span> {{ c.nombre }}</td>
+          <td class="small">
+            {% for b in c.matematica %}
+              <div>{{ b.get_dia_semana_display }} {{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}{% if b.aula %} · {{ b.aula }}{% endif %}</div>
+            {% empty %}<span class="text-muted">Sin cargar</span>{% endfor %}
+            {% if puede_matematica %}
+              <a href="{% url 'ingreso_editar' c.pk 'matematica' %}" class="btn btn-sm btn-outline-primary mt-1">
+                <i class="bi bi-pencil"></i> {% if c.matematica %}Editar{% else %}Cargar{% endif %}
+              </a>
+            {% endif %}
+          </td>
+          <td class="small">
+            {% if c.taller %}
+              {{ c.taller.get_dia_semana_display }} {{ c.taller.hora_inicio|time:"H:i" }}–{{ c.taller.hora_fin|time:"H:i" }}{% if c.taller.aula %} · {{ c.taller.aula }}{% endif %}
+            {% else %}<span class="text-muted">Sin cargar</span>{% endif %}
+            {% if es_admin or es_director %}
+              <div><a href="{% url 'ingreso_editar' c.pk 'taller' %}" class="btn btn-sm btn-outline-success mt-1">
+                <i class="bi bi-pencil"></i> {% if c.taller %}Editar{% else %}Cargar{% endif %}
+              </a></div>
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="3" class="text-muted">No hay carreras para mostrar.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="mt-3">
+  <a href="{% url 'panel_dashboard' %}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i> Volver al panel</a>
+</div>
+{% endblock %}

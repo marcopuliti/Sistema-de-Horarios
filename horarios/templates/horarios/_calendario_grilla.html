@@ -1,0 +1,29 @@
+{# Grilla semanal. `cal` = {'dias': [...], 'time_labels': [...], 'total_height': N} (ver _posicionar). #}
+<div class="cal-scroll shadow-sm">
+  <div class="cal-inner">
+    <div class="cal-header">
+      <div class="cal-th-time"></div>
+      {% for dia in cal.dias %}<div class="cal-th-day">{{ dia.dia_display }}</div>{% endfor %}
+    </div>
+    <div class="cal-body">
+      <div class="cal-time-col" style="height:{{ cal.total_height }}px;">
+        {% for t in cal.time_labels %}<div class="cal-time-lbl" style="top:{{ t.top }}px;">{{ t.label }}</div>{% endfor %}
+      </div>
+      <div class="cal-days">
+        {% for dia in cal.dias %}
+          <div class="cal-day-col" style="height:{{ cal.total_height }}px;">
+            {% for t in cal.time_labels %}<div class="cal-gridline" style="top:{{ t.top }}px;"></div>{% endfor %}
+            {% for b in dia.bloques %}
+              <div class="cal-block {{ b.color }}" style="top:{{ b.top }}px; height:{{ b.height }}px;"
+                   title="{{ b.materia }}{% if b.aula %} | {{ b.aula }}{% endif %}">
+                <div class="cal-block-name">{{ b.materia }}</div>
+                <div class="cal-block-meta">{{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}</div>
+                {% if b.aula and b.height > 46 %}<div class="cal-block-meta">{{ b.aula }}</div>{% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
