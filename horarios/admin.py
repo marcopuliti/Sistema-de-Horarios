@@ -45,7 +45,7 @@ class DirectorPorCarreraInline(admin.TabularInline):
 class PlanPorCarreraInline(admin.TabularInline):
     model = PlanEstudio
     extra = 0
-    fields = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5',
+    fields = ('codigo', 'por_defecto', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5',
               'cantidad_materias')
     readonly_fields = ('cantidad_materias',)
     verbose_name_plural = 'Planes de estudios'
@@ -168,11 +168,12 @@ class CarreraAdmin(admin.ModelAdmin):
 
 @admin.register(PlanEstudio)
 class PlanEstudioAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'carrera', 'codigo',
+    list_display = ('__str__', 'carrera', 'codigo', 'por_defecto',
                     'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5', 'materia_count')
-    # Código y años en dictado se editan directo desde la lista
-    list_editable = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
-    list_filter = ('carrera', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
+    # Código, plan por defecto y años en dictado se editan directo desde la lista
+    list_editable = ('codigo', 'por_defecto',
+                     'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
+    list_filter = ('carrera', 'por_defecto', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
     list_select_related = ('carrera',)
     search_fields = ('codigo', 'carrera__nombre', 'carrera__codigo')
     autocomplete_fields = ('carrera',)

@@ -55,7 +55,7 @@ class Command(BaseCommand):
                 defaults={'nombre': nombre, 'duracion_anos': duracion},
             )
             if created:
-                PlanEstudio.objects.create(carrera=obj, codigo='')  # toda carrera arranca con un plan
+                PlanEstudio.objects.create(carrera=obj, codigo='', por_defecto=True)  # toda carrera arranca con un plan
                 creadas += 1
             else:
                 actualizadas += 1

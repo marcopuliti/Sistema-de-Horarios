@@ -35,6 +35,7 @@
     <div class="d-flex gap-2 flex-wrap">
       <span class="badge bg-secondary">{{ carrera.codigo }}</span>
       <span class="badge bg-outline-primary border text-primary">{{ carrera.duracion_anos }} años</span>
+      {% if plan_sel %}<span class="badge bg-primary">{{ plan_sel.nombre_corto }}</span>{% endif %}
       <span class="badge bg-light text-dark border">{{ total_materias }} materias</span>
     </div>
   </div>
@@ -42,6 +43,25 @@
     <i class="bi bi-calendar-week"></i> Ver horarios
   </a>
 </div>
+
+{% if planes|length > 1 %}
+<!-- Selector de plan -->
+<div class="card shadow-sm mb-4">
+  <div class="card-body py-2 d-flex align-items-center gap-2 flex-wrap">
+    <span class="small text-muted"><i class="bi bi-journals"></i> Esta carrera tiene {{ planes|length }} planes de estudios:</span>
+    {% for p in planes %}
+      <a href="{% url 'plan_estudio' carrera.pk %}?plan={{ p.pk }}"
+         class="btn btn-sm {% if p.pk == plan_sel.pk %}btn-primary{% else %}btn-outline-primary{% endif %}">
+        {{ p.nombre_corto }}
+      </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if not plan_sel %}
+  <div class="alert alert-info">Esta carrera todavía no tiene un plan de estudios cargado.</div>
+{% endif %}
 
 <!-- Leyenda -->
 <div class="d-flex gap-3 mb-4 flex-wrap">
@@ -57,7 +77,12 @@
       <span class="fw-bold fs-5">
         <i class="bi bi-mortarboard"></i> {{ ano.numero }}° Año
       </span>
-      <span class="badge bg-secondary">{{ ano.total }} materia{{ ano.total|pluralize }}</span>
+      <span class="d-flex gap-2">
+        {% if not ano.en_dictado %}
+          <span class="badge bg-warning text-dark" title="Este año no se está dictando con este plan">No se dicta actualmente</span>
+        {% endif %}
+        <span class="badge bg-secondary">{{ ano.total }} materia{{ ano.total|pluralize }}</span>
+      </span>
     </div>
     <div class="card-body">
       <div class="row g-4">

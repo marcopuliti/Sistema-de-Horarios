@@ -33,6 +33,10 @@ class Carrera(models.Model):
     def __str__(self):
         return f"{self.codigo} – {self.nombre}"
 
+    def plan_por_defecto(self):
+        """El plan marcado por el admin; si no hay ninguno, el más antiguo."""
+        return self.planes.filter(por_defecto=True).first() or self.planes.order_by('pk').first()
+
 
 class PlanEstudio(models.Model):
     """Plan de estudios de una carrera. Una carrera puede tener varios planes;
@@ -52,6 +56,11 @@ class PlanEstudio(models.Model):
     dicta_ano_3 = models.BooleanField(default=True, verbose_name='Dicta 3° año')
     dicta_ano_4 = models.BooleanField(default=True, verbose_name='Dicta 4° año')
     dicta_ano_5 = models.BooleanField(default=True, verbose_name='Dicta 5° año')
+    por_defecto = models.BooleanField(
+        default=False, verbose_name='Plan por defecto',
+        help_text='Es el que se muestra en la página pública del plan de estudios. '
+                  'Uno solo por carrera: al marcar este se desmarca el anterior.',
+    )
 
     class Meta:
         ordering = ['carrera__nombre', 'codigo', 'pk']
@@ -71,6 +80,12 @@ class PlanEstudio(models.Model):
     @property
     def nombre_corto(self):
         return f"Plan {self.codigo}" if self.codigo else f"Plan sin código (#{self.pk})"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.por_defecto:
+            # Solo un plan por defecto por carrera
+            PlanEstudio.objects.filter(carrera_id=self.carrera_id, por_defecto=True)                 .exclude(pk=self.pk).update(por_defecto=False)
 
     def dicta(self, ano):
         return bool(getattr(self, f'dicta_ano_{ano}', False))

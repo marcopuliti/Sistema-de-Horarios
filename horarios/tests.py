@@ -646,3 +646,57 @@ class AnosEnDictadoTests(TestCase):
 
         self.client.force_login(User.objects.create_superuser('root2', 'r@example.com', 'x'))
         self.assertEqual(self.client.get(reverse('admin:horarios_planestudio_changelist')).status_code, 200)
+
+
+class PlanPorDefectoTests(TestCase):
+    def setUp(self):
+        self.carrera = Carrera.objects.create(nombre='Electrónica Default', codigo='DEF01', duracion_anos=5)
+        self.viejo = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
+        self.nuevo = PlanEstudio.objects.create(carrera=self.carrera, codigo='13/08', por_defecto=True,
+                                                dicta_ano_4=False, dicta_ano_5=False)
+        Materia.objects.create(plan=self.viejo, nombre='Materia Plan Viejo', ano=1, cuatrimestre=1)
+        Materia.objects.create(plan=self.nuevo, nombre='Materia Plan Nuevo', ano=1, cuatrimestre=1)
+        self.otra = Carrera.objects.create(nombre='Otra Default', codigo='DEF02', duracion_anos=3)
+        self.plan_otra = PlanEstudio.objects.create(carrera=self.otra, codigo='X')
+        Materia.objects.create(plan=self.plan_otra, nombre='Materia De Otra Carrera', ano=1, cuatrimestre=1)
+        self.url = reverse('plan_estudio', args=[self.carrera.pk])
+
+    def test_muestra_el_plan_por_defecto_y_permite_elegir(self):
+        resp = self.client.get(self.url)
+        self.assertContains(resp, 'Materia Plan Nuevo')
+        self.assertNotContains(resp, 'Materia Plan Viejo')
+        self.assertContains(resp, 'tiene 2 planes de estudios')
+        self.assertContains(resp, f'?plan={self.viejo.pk}')
+        self.assertContains(resp, 'No se dicta actualmente')  # 4° y 5° del plan nuevo
+
+        resp = self.client.get(self.url, {'plan': self.viejo.pk})
+        self.assertContains(resp, 'Materia Plan Viejo')
+        self.assertNotContains(resp, 'Materia Plan Nuevo')
+
+        # Un plan de otra carrera o un valor inválido → plan por defecto
+        for valor in (self.plan_otra.pk, 'abc'):
+            resp = self.client.get(self.url, {'plan': valor})
+            self.assertContains(resp, 'Materia Plan Nuevo')
+            self.assertNotContains(resp, 'Materia De Otra Carrera')
+
+    def test_un_solo_plan_por_defecto_y_respaldo(self):
+        self.viejo.por_defecto = True
+        self.viejo.save()
+        self.nuevo.refresh_from_db()
+        self.assertFalse(self.nuevo.por_defecto)
+        self.assertEqual(self.carrera.plan_por_defecto(), self.viejo)
+
+        PlanEstudio.objects.filter(carrera=self.carrera).update(por_defecto=False)
+        self.assertEqual(self.carrera.plan_por_defecto(), self.viejo)  # sin marcar: el más antiguo
+
+    def test_con_un_solo_plan_no_hay_selector(self):
+        resp = self.client.get(reverse('plan_estudio', args=[self.otra.pk]))
+        self.assertContains(resp, 'Materia De Otra Carrera')
+        self.assertNotContains(resp, 'planes de estudios:')
+
+    def test_carrera_nueva_arranca_con_plan_por_defecto(self):
+        admin = User.objects.create_user('admin.default', password='x')
+        admin.groups.add(Group.objects.get(name='admin'))
+        self.client.force_login(admin)
+        self.client.post(reverse('carrera_create'), {'nombre': 'Carrera Nueva Def', 'codigo': 'DEF03', 'duracion_anos': 3})
+        self.assertTrue(Carrera.objects.get(codigo='DEF03').planes.get().por_defecto)

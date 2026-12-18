@@ -97,10 +97,11 @@ Never read or commit `.env`. `backup.sql` / `backup_neon.sql` are committed Post
 ```
 Carrera (codigo unique, duracion_anos 3|4|5)
 └── PlanEstudio (FK carrera, related_name 'planes'; codigo blank OK, unique per carrera when non-empty;
-                 dicta_ano_1..dicta_ano_5 booleans = years currently taught with this plan)
+                 dicta_ano_1..dicta_ano_5 booleans = years currently taught with this plan;
+                 por_defecto = plan shown by the public plan_estudio page, one per carrera)
     └── Materia (FK plan; ano 1–5; cuatrimestre 1|2|3=Anual; docente FK→User, nullable)
-    └── Horario (OneToOne materia; primer_dia_actividades)
-        └── HorarioBloque (FK horario; dia_semana lunes..sabado; hora_inicio/fin; aula FK→Aula, nullable)
+        └── Horario (OneToOne materia; primer_dia_actividades)
+            └── HorarioBloque (FK horario; dia_semana lunes..sabado; hora_inicio/fin; aula FK→Aula, nullable)
 Aula (ubicacion choice, planta choice, nombre; unique together)
 MateriaAsignacion (usuario, materia) unique together — which editor may edit which materia
 DirectorCarrera (usuario, carrera) unique together — directors edit every materia of their carrera
@@ -121,8 +122,15 @@ PerfilEditor (OneToOne usuario; creado_por FK→User) — which manager created 
   the public calendar (`carrera_detail` only shows plans that teach the selected year, plus a plan
   label when two plans share a year), in `horario_materia_list` (default; the "incluir años que no se dictan"
   checkbox shows the rest with a "No se dicta" badge), in the director dashboard counts and in
-  `_datos_sin_horario`. The public `plan_estudio` page and the exports still show every materia.
+  `_datos_sin_horario`. The exports still show every materia.
   The flags are edited from the `/admin/` → Planes de estudios list (`list_editable`).
+- **Default plan**: the public `plan_estudio` page shows one plan: `?plan=<id>` if it belongs to the carrera,
+  otherwise `Carrera.plan_por_defecto()`, which is the plan with `por_defecto` set or, if none is set, the oldest
+  (lowest pk). It shows a plan selector when the carrera has 2+ plans and a "No se dicta actualmente" badge on
+  years the plan doesn't teach. `PlanEstudio.save()` unsets the other defaults of the carrera. There is
+  deliberately no DB constraint, because model validation would reject ticking a new default in the admin
+  list before `save()` could untick the old one. The first plan of a new carrera (`carrera_create`,
+  `actualizar_carreras`, `importar_materias`) is created with `por_defecto=True`.
 - Exactly one `Horario` per `Materia`, accessed as `materia.horario` (raises if missing —
   views use `getattr(materia, 'horario', None)` or `hasattr`).
 - `cuatrimestre == 3` (Anual) materias are shown in **both** semesters of the public calendar.

@@ -64,7 +64,17 @@ def home(request):
 
 def plan_estudio(request, pk):
     carrera = get_object_or_404(Carrera, pk=pk)
-    materias = Materia.objects.filter(plan__carrera=carrera).order_by('ano', 'cuatrimestre', 'nombre')
+    planes = list(carrera.planes.order_by('-por_defecto', 'codigo', 'pk'))
+
+    # Plan elegido por el usuario (?plan=<id>) o, si no, el plan por defecto
+    plan_sel = None
+    plan_param = request.GET.get('plan', '')
+    if plan_param.isdigit():
+        plan_sel = next((p for p in planes if p.pk == int(plan_param)), None)
+    if plan_sel is None:
+        plan_sel = carrera.plan_por_defecto()
+
+    materias = Materia.objects.filter(plan=plan_sel).order_by('ano', 'cuatrimestre', 'nombre')
 
     # Construir estructura: {ano: {1: [...], 2: [...], 3: [...]}}
     plan = {
@@ -83,6 +93,7 @@ def plan_estudio(request, pk):
             'segundo':   plan[ano][2],
             'anual':     plan[ano][3],
             'total':     len(plan[ano][1]) + len(plan[ano][2]) + len(plan[ano][3]),
+            'en_dictado': plan_sel.dicta(ano) if plan_sel else False,
         }
         for ano in range(1, carrera.duracion_anos + 1)
     ]
@@ -91,6 +102,8 @@ def plan_estudio(request, pk):
         'carrera':       carrera,
         'anos':          anos,
         'total_materias': materias.count(),
+        'planes':        planes,
+        'plan_sel':      plan_sel,
     })
 
 
@@ -498,7 +511,7 @@ def carrera_create(request):
     form = CarreraForm(request.POST or None)
     if form.is_valid():
         carrera = form.save()
-        PlanEstudio.objects.create(carrera=carrera, codigo='')  # toda carrera arranca con un plan
+        PlanEstudio.objects.create(carrera=carrera, codigo='', por_defecto=True)  # toda carrera arranca con un plan
         messages.success(request, 'Carrera creada correctamente.')
         return redirect('carrera_list_panel')
     return render(request, 'horarios/admin_panel/carrera/form.html', {
