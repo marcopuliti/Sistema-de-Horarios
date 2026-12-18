@@ -5,7 +5,10 @@ from django.contrib.auth.views import PasswordChangeView
 from django.http import HttpResponseForbidden, JsonResponse
 from django.contrib.auth.models import User
 from django.db.models import Count, Prefetch
-from .models import Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula, PerfilEditor, PlanEstudio
+from .models import (
+    Carrera, Materia, Horario, HorarioBloque, MateriaAsignacion, Aula, PerfilEditor, PlanEstudio,
+    q_materias_en_dictado,
+)
 from .forms import (
     CarreraForm, MateriaForm, HorarioForm, HorarioBloqueFormSet, AulaForm,
     MateriaAsignacionForm, HorarioFiltroForm,
@@ -207,15 +210,17 @@ def carrera_detail(request, pk):
 
     ano_range = range(1, carrera.duracion_anos + 1)
 
-    # Incluir anuales (cuatrimestre=3) en ambas vistas
+    # Solo los planes que dictan este año. Incluir anuales (cuatrimestre=3) en ambas vistas.
+    planes_que_dictan = list(carrera.planes.filter(**{f'dicta_ano_{ano}': True}))
+    varios_planes = len(planes_que_dictan) > 1
     horarios = (
         Horario.objects
         .filter(
-            materia__plan__carrera=carrera,
+            materia__plan__in=planes_que_dictan,
             materia__ano=ano,
             materia__cuatrimestre__in=[cuatrimestre, 3],
         )
-        .select_related('materia__docente')
+        .select_related('materia__docente', 'materia__plan')
         .prefetch_related('bloques')
     )
 
@@ -224,6 +229,7 @@ def carrera_detail(request, pk):
         for bloque in h.bloques.all():
             entry = {
                 'materia': h.materia.nombre,
+                'plan': h.materia.plan.nombre_corto if varios_planes else '',
                 'docente': _nombre_docente(h.materia.docente),
                 'aula': bloque.aula,
                 'primer_dia': h.primer_dia_actividades,
@@ -293,6 +299,8 @@ def carrera_detail(request, pk):
         'time_labels': time_labels,
         'total_height': total_height,
         'primeros_dias': primeros_dias,
+        'planes_que_dictan': planes_que_dictan,
+        'varios_planes': varios_planes,
     })
 
 
@@ -321,15 +329,12 @@ def panel_dashboard(request):
             'is_manager_user': True,
         }
     elif is_director(user):
-        carreras = (
-            Carrera.objects.filter(directores__usuario=user)
-            .annotate(
-                n_materias=Count('planes__materias', distinct=True),
-                n_con_horario=Count('planes__materias__horario', distinct=True),
-            )
-            .order_by('nombre')
-        )
+        carreras = list(Carrera.objects.filter(directores__usuario=user).order_by('nombre'))
         for c in carreras:
+            # Solo materias de los años que se están dictando en cada plan
+            en_dictado = Materia.objects.filter(plan__carrera=c).filter(q_materias_en_dictado())
+            c.n_materias = en_dictado.count()
+            c.n_con_horario = en_dictado.filter(horario__isnull=False).count()
             c.n_sin_horario = c.n_materias - c.n_con_horario
         context = {
             'carreras_dirigidas': carreras,
@@ -381,7 +386,7 @@ def horario_materia_list(request):
         cuatrimestre = filtro.cleaned_data.get('cuatrimestre')
 
         if carrera_sel:
-            qs = Materia.objects.filter(plan__carrera=carrera_sel).select_related('plan__carrera')
+            qs = Materia.objects.filter(plan__carrera=carrera_sel).select_related('plan__carrera', 'docente')
 
             if not admin:
                 ids_editables = Materia.objects.filter(filtro_materias_editables(user)).values_list('id', flat=True)
@@ -391,6 +396,8 @@ def horario_materia_list(request):
                 qs = qs.filter(ano=ano)
             if cuatrimestre:
                 qs = qs.filter(cuatrimestre=cuatrimestre)
+            if not filtro.cleaned_data.get('incluir_no_dictados'):
+                qs = qs.filter(q_materias_en_dictado())
 
             # Anotar si cada materia tiene horario
             qs = qs.prefetch_related(
@@ -750,7 +757,8 @@ def usuario_delete(request, pk):
 # ─── Reportes (admin + manager) ───────────────────────────────────────────────
 
 def _datos_sin_horario(carrera_id=None):
-    qs = Materia.objects.filter(horario__isnull=True).select_related('plan__carrera')
+    qs = (Materia.objects.filter(horario__isnull=True).filter(q_materias_en_dictado())
+          .select_related('plan__carrera'))
     if carrera_id:
         qs = qs.filter(plan__carrera_id=carrera_id)
     return qs.order_by('plan__carrera__nombre', 'ano', 'cuatrimestre', 'nombre')

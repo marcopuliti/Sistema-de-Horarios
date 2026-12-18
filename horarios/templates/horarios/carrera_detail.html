@@ -96,6 +96,18 @@
   </a>
 </div>
 
+{% if not planes_que_dictan %}
+  <div class="alert alert-secondary">
+    <i class="bi bi-info-circle"></i> {{ ano }}° año no se está dictando actualmente en esta carrera.
+  </div>
+{% elif varios_planes %}
+  <div class="alert alert-light border small">
+    <i class="bi bi-journals"></i> {{ ano }}° año se dicta con más de un plan:
+    {% for p in planes_que_dictan %}<strong>{{ p.nombre_corto }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}.
+    Cada materia indica a qué plan pertenece.
+  </div>
+{% endif %}
+
 <!-- Primeros días de actividades -->
 {% if primeros_dias %}
 <div class="card shadow-sm mb-4">
@@ -155,7 +167,7 @@
                 <div class="cal-block {{ b.color }}"
                      style="top:{{ b.top }}px; height:{{ b.height }}px;"
                      title="{{ b.materia }}{% if b.docente %} — {{ b.docente }}{% endif %}{% if b.aula %} | {{ b.aula }}{% endif %}">
-                  <div class="cal-block-name">{{ b.materia }}</div>
+                  <div class="cal-block-name">{{ b.materia }}{% if b.plan %} <small class="opacity-75">({{ b.plan }})</small>{% endif %}</div>
                   <div class="cal-block-meta">
                     {{ b.hora_inicio|time:"H:i" }}–{{ b.hora_fin|time:"H:i" }}{% if b.aula %} · {{ b.aula }}{% endif %}
                   </div>

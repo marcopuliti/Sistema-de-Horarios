@@ -45,7 +45,8 @@ class DirectorPorCarreraInline(admin.TabularInline):
 class PlanPorCarreraInline(admin.TabularInline):
     model = PlanEstudio
     extra = 0
-    fields = ('codigo', 'cantidad_materias')
+    fields = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5',
+              'cantidad_materias')
     readonly_fields = ('cantidad_materias',)
     verbose_name_plural = 'Planes de estudios'
 
@@ -167,9 +168,11 @@ class CarreraAdmin(admin.ModelAdmin):
 
 @admin.register(PlanEstudio)
 class PlanEstudioAdmin(admin.ModelAdmin):
-    list_display = ('__str__', 'carrera', 'codigo', 'materia_count')
-    list_editable = ('codigo',)  # para cargar los códigos directo desde la lista
-    list_filter = ('carrera',)
+    list_display = ('__str__', 'carrera', 'codigo',
+                    'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5', 'materia_count')
+    # Código y años en dictado se editan directo desde la lista
+    list_editable = ('codigo', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
+    list_filter = ('carrera', 'dicta_ano_1', 'dicta_ano_2', 'dicta_ano_3', 'dicta_ano_4', 'dicta_ano_5')
     list_select_related = ('carrera',)
     search_fields = ('codigo', 'carrera__nombre', 'carrera__codigo')
     autocomplete_fields = ('carrera',)

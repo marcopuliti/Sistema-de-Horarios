@@ -42,6 +42,10 @@ python manage.py importar_materias                # scrape planesestudio.unsl.ed
 python manage.py importar_materias --carrera 03062
 python manage.py importar_materias --limpiar      # DELETE existing materias first (cascades to horarios!)
 python manage.py importar_materias --carrera 03062 --plan 28/12   # needed once a carrera has 2+ plans
+python manage.py importar_materias --carrera 03025 --plan 13/08 --url "<page of that plan>" --dry-run -v 2
+#   --url imports any plan page from planesestudio.unsl.edu.ar; --plan is created if it doesn't exist.
+#   Names go through formatear_nombre ("ALGEBRA II" → "Algebra II", "de/y/la" lowercase).
+#   Materias imported before that fix have names like "Algebra Ii".
 python manage.py plantilla_docentes plantilla_docentes.xlsx  # template listing every materia (read-only)
 python manage.py importar_docentes docentes.xlsx --dry-run   # preview; always run this first
 python manage.py importar_docentes docentes.xlsx [--hoja H] [--creado-por USER]
@@ -92,7 +96,8 @@ Never read or commit `.env`. `backup.sql` / `backup_neon.sql` are committed Post
 
 ```
 Carrera (codigo unique, duracion_anos 3|4|5)
-└── PlanEstudio (FK carrera, related_name 'planes'; codigo blank OK, unique per carrera when non-empty)
+└── PlanEstudio (FK carrera, related_name 'planes'; codigo blank OK, unique per carrera when non-empty;
+                 dicta_ano_1..dicta_ano_5 booleans = years currently taught with this plan)
     └── Materia (FK plan; ano 1–5; cuatrimestre 1|2|3=Anual; docente FK→User, nullable)
     └── Horario (OneToOne materia; primer_dia_actividades)
         └── HorarioBloque (FK horario; dia_semana lunes..sabado; hora_inicio/fin; aula FK→Aula, nullable)
@@ -110,6 +115,14 @@ PerfilEditor (OneToOne usuario; creado_por FK→User) — which manager created 
   starts with an empty-code plan (`carrera_create` and `actualizar_carreras` create it). Migrations
   0013–0015 created one plan per carrera and moved every materia into it. Plan codes are entered in
   `/admin/` → Planes de estudios, where `codigo` is editable from the list.
+- **Years in progress**: each plan marks which years are currently taught (`dicta_ano_N`, default
+  True; two plans of the same carrera may teach the same year). Use `q_materias_en_dictado(prefijo)`
+  from `models.py` to filter (`prefijo='materia__'` when starting from `Horario`). It is applied in
+  the public calendar (`carrera_detail` only shows plans that teach the selected year, plus a plan
+  label when two plans share a year), in `horario_materia_list` (default; the "incluir años que no se dictan"
+  checkbox shows the rest with a "No se dicta" badge), in the director dashboard counts and in
+  `_datos_sin_horario`. The public `plan_estudio` page and the exports still show every materia.
+  The flags are edited from the `/admin/` → Planes de estudios list (`list_editable`).
 - Exactly one `Horario` per `Materia`, accessed as `materia.horario` (raises if missing —
   views use `getattr(materia, 'horario', None)` or `hasattr`).
 - `cuatrimestre == 3` (Anual) materias are shown in **both** semesters of the public calendar.

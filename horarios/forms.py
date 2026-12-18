@@ -289,6 +289,12 @@ class HorarioFiltroForm(forms.Form):
         widget=forms.Select(attrs=BS_SELECT),
     )
 
+    incluir_no_dictados = forms.BooleanField(
+        required=False,
+        label='Incluir años que no se dictan actualmente',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),
+    )
+
     def __init__(self, *args, carreras=None, **kwargs):
         super().__init__(*args, **kwargs)
         if carreras is not None:

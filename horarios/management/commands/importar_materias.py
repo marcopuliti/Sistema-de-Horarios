@@ -6,6 +6,8 @@ Uso:
     python manage.py importar_materias --carrera 03062   # solo una carrera
     python manage.py importar_materias --limpiar         # borra materias antes de importar
     python manage.py importar_materias --carrera 03062 --plan 28/12   # a un plan puntual
+    python manage.py importar_materias --carrera 03025 --plan 13/08 --url "http://planesestudio.unsl.edu.ar/index.php?..."
+    python manage.py importar_materias ... --dry-run     # muestra qué haría sin guardar
 
 Las materias se cargan en el plan de estudios de cada carrera. Si la carrera tiene un
 solo plan se usa ese; si no tiene ninguno se crea uno sin código; si tiene varios hay
@@ -18,6 +20,7 @@ import urllib.request
 from html.parser import HTMLParser
 
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from horarios.models import Carrera, Materia, PlanEstudio
 
@@ -63,6 +66,26 @@ ANO_PALABRAS = {
     'cuarto': 4, 'cuarta': 4,
     'quinto': 5, 'quinta': 5,
 }
+
+
+ROMANOS = {'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'}
+MINUSCULAS = {'de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'o', 'u', 'en', 'a', 'al',
+              'para', 'con', 'por', 'sin', 'sobre'}
+
+
+def formatear_nombre(nombre):
+    """'ALGEBRA II' → 'Algebra II'; 'SISTEMA DE REPRESENTACION' → 'Sistema de Representacion'."""
+    palabras = re.sub(r'\s+', ' ', nombre).strip().split(' ')
+    resultado = []
+    for i, palabra in enumerate(palabras):
+        base = palabra.lower()
+        if base.strip('.,;:()') in ROMANOS:
+            resultado.append(palabra.upper())
+        elif i > 0 and base in MINUSCULAS:
+            resultado.append(base)
+        else:
+            resultado.append(palabra.capitalize())
+    return ' '.join(resultado)
 
 
 def parsear_cuatrimestre(texto):
@@ -201,6 +224,19 @@ class Command(BaseCommand):
             type=str,
             help='Código del plan de estudios destino (requiere --carrera; se crea si no existe)',
         )
+        parser.add_argument(
+            '--url',
+            type=str,
+            help='URL de la página del plan en planesestudio.unsl.edu.ar (requiere --carrera)',
+        )
+        parser.add_argument('--dry-run', action='store_true', help='Muestra lo que haría sin guardar nada')
+
+    def handle(self, *args, **options):
+        with transaction.atomic():
+            self._importar(**options)
+            if options.get('dry_run'):
+                transaction.set_rollback(True)
+                self.stdout.write(self.style.WARNING('MODO PRUEBA (--dry-run): no se guardó nada.'))
 
     def _plan_destino(self, carrera, codigo_plan):
         """Devuelve el plan donde cargar las materias, o None (con aviso) si es ambiguo."""
@@ -216,7 +252,7 @@ class Command(BaseCommand):
             return None
         return planes[0]
 
-    def handle(self, *args, **options):
+    def _importar(self, **options):
         carrera_filter = options.get('carrera')
         limpiar = options.get('limpiar')
         codigo_plan = options.get('plan')
@@ -235,8 +271,15 @@ class Command(BaseCommand):
                 count = Materia.objects.all().delete()[0]
                 self.stdout.write(f'  Eliminadas {count} materias')
 
+        url_manual = options.get('url')
+        if url_manual and not carrera_filter:
+            self.stderr.write('--url requiere --carrera.')
+            return
+
         planes = PLANES_VIGENTES
-        if carrera_filter:
+        if url_manual:
+            planes = {carrera_filter: url_manual}
+        elif carrera_filter:
             planes = {k: v for k, v in PLANES_VIGENTES.items() if k == carrera_filter}
             if not planes:
                 self.stderr.write(f'Carrera {carrera_filter} no encontrada en el mapa de planes.')
@@ -256,7 +299,7 @@ class Command(BaseCommand):
             if plan is None:
                 continue
 
-            url = BASE_URL + url_relativa
+            url = url_relativa if url_relativa.startswith('http') else BASE_URL + url_relativa
             self.stdout.write(f'>> {carrera.nombre} ({codigo}) · {plan.nombre_corto}...')
 
             try:
@@ -275,8 +318,7 @@ class Command(BaseCommand):
             creadas = 0
             existentes = 0
             for m in parser.materias:
-                # Normalizar nombre: capitalizar palabras
-                nombre = m['nombre'].title()
+                nombre = formatear_nombre(m['nombre'])
 
                 obj, created = Materia.objects.get_or_create(
                     plan=plan,
@@ -289,6 +331,9 @@ class Command(BaseCommand):
                 )
                 if created:
                     creadas += 1
+                    if options.get('verbosity', 1) > 1:
+                        self.stdout.write(f"    + {m['ano']}° año · {obj.get_cuatrimestre_display():16} "
+                                          f"{m['codigo']:11} {nombre}")
                 else:
                     existentes += 1
 

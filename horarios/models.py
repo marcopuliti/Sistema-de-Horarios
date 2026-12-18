@@ -1,5 +1,19 @@
+from functools import reduce
+from operator import or_
+
 from django.db import models
 from django.conf import settings
+
+ANOS_POSIBLES = range(1, 6)
+
+
+def q_materias_en_dictado(prefijo=''):
+    """Q que deja solo las materias cuyo año se está dictando en su plan.
+    `prefijo` es la ruta hasta la materia, p. ej. 'materia__' desde Horario."""
+    return reduce(or_, [
+        models.Q(**{f'{prefijo}ano': ano, f'{prefijo}plan__dicta_ano_{ano}': True})
+        for ano in ANOS_POSIBLES
+    ])
 
 
 class Carrera(models.Model):
@@ -31,6 +45,13 @@ class PlanEstudio(models.Model):
         max_length=30, blank=True, verbose_name='Código del plan',
         help_text='Puede quedar vacío por ahora. No se puede repetir dentro de la misma carrera.',
     )
+    # Años que se están dictando actualmente con este plan. Dos planes de la misma
+    # carrera pueden dictar el mismo año.
+    dicta_ano_1 = models.BooleanField(default=True, verbose_name='Dicta 1° año')
+    dicta_ano_2 = models.BooleanField(default=True, verbose_name='Dicta 2° año')
+    dicta_ano_3 = models.BooleanField(default=True, verbose_name='Dicta 3° año')
+    dicta_ano_4 = models.BooleanField(default=True, verbose_name='Dicta 4° año')
+    dicta_ano_5 = models.BooleanField(default=True, verbose_name='Dicta 5° año')
 
     class Meta:
         ordering = ['carrera__nombre', 'codigo', 'pk']
@@ -50,6 +71,14 @@ class PlanEstudio(models.Model):
     @property
     def nombre_corto(self):
         return f"Plan {self.codigo}" if self.codigo else f"Plan sin código (#{self.pk})"
+
+    def dicta(self, ano):
+        return bool(getattr(self, f'dicta_ano_{ano}', False))
+
+    @property
+    def anos_dictados(self):
+        """Años en dictado, limitados a la duración de la carrera."""
+        return [a for a in range(1, self.carrera.duracion_anos + 1) if self.dicta(a)]
 
 
 class Materia(models.Model):
@@ -90,6 +119,11 @@ class Materia(models.Model):
     @property
     def carrera_id(self):
         return self.plan.carrera_id
+
+    @property
+    def en_dictado(self):
+        """¿Se está dictando el año de esta materia en su plan?"""
+        return self.plan.dicta(self.ano)
 
 
 class Aula(models.Model):

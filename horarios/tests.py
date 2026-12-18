@@ -511,3 +511,138 @@ class PlanEstudioTests(TestCase):
         self.assertRedirects(resp, reverse('materia_list_panel'))
         self.assertEqual(Materia.objects.get(nombre='Materia Panel').plan, self.plan_nuevo)
         self.assertContains(self.client.get(reverse('carrera_list_panel')), 'Carrera Nueva')
+
+
+PAGINA_PLAN = """
+<table><tr><th>Código</th><th>Materias del Primer Año</th><th>Período</th></tr>
+<tr><td>1 (03MA00194)</td><td>INGLES</td><td>1° anual</td></tr>
+<tr><td>2 (03MA00010)</td><td>ALGEBRA I</td><td>1° cuatrimestre</td></tr>
+<tr><td>3 (03MA00016)</td><td>ALGEBRA II</td><td>2° cuatrimestre</td></tr></table>
+<table><tr><th>Código</th><th>Materias del Segundo Año</th><th>Período</th></tr>
+<tr><td>4 (03MA00433)</td><td>SISTEMA DE REPRESENTACION</td><td>2° cuatrimestre</td></tr></table>
+"""
+
+
+class ImportarMateriasPlanTests(TestCase):
+    def setUp(self):
+        self.carrera = Carrera.objects.create(nombre='Ingeniería Electrónica Test', codigo='ELT01', duracion_anos=5)
+        self.plan_actual = PlanEstudio.objects.create(carrera=self.carrera, codigo='6/24')
+        Materia.objects.create(plan=self.plan_actual, nombre='Algebra I', codigo='03MA00010', ano=1, cuatrimestre=1)
+
+    def _importar(self, *args):
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch('horarios.management.commands.importar_materias.fetch_html', return_value=PAGINA_PLAN), \
+             mock.patch('horarios.management.commands.importar_materias.time.sleep'):
+            call_command('importar_materias', '--carrera', 'ELT01', '--plan', '13/08',
+                         '--url', 'http://planesestudio.unsl.edu.ar/x', *args, stdout=out, stderr=io.StringIO())
+        return out.getvalue()
+
+    def test_formatear_nombre(self):
+        from horarios.management.commands.importar_materias import formatear_nombre
+        self.assertEqual(formatear_nombre('ALGEBRA II'), 'Algebra II')
+        self.assertEqual(formatear_nombre('SISTEMA DE REPRESENTACION'), 'Sistema de Representacion')
+        self.assertEqual(formatear_nombre('ELECTROMAGNETISMO Y MEDIOS DE TRANSMISION'),
+                         'Electromagnetismo y Medios de Transmision')
+        self.assertEqual(formatear_nombre('PROCESAMIENTO DIGITAL DE SEÑALES I'), 'Procesamiento Digital de Señales I')
+
+    def test_crea_plan_nuevo_con_sus_materias(self):
+        self.assertIn('MODO PRUEBA', self._importar('--dry-run'))
+        self.assertFalse(PlanEstudio.objects.filter(codigo='13/08').exists())
+
+        self._importar()
+        plan = PlanEstudio.objects.get(carrera=self.carrera, codigo='13/08')
+        materias = {m.codigo: m for m in plan.materias.all()}
+        self.assertEqual(len(materias), 4)
+        self.assertEqual((materias['03MA00194'].nombre, materias['03MA00194'].cuatrimestre), ('Ingles', 3))
+        self.assertEqual((materias['03MA00016'].nombre, materias['03MA00016'].ano), ('Algebra II', 1))
+        self.assertEqual(materias['03MA00433'].ano, 2)
+        # La materia con el mismo código del otro plan no se toca ni se mueve
+        self.assertEqual(self.plan_actual.materias.count(), 1)
+
+        self._importar()  # re-ejecutar no duplica
+        self.assertEqual(plan.materias.count(), 4)
+
+
+class AnosEnDictadoTests(TestCase):
+    """Plan A dicta 1° y 2°; plan B dicta 2°, 3°, 4° y 5° (2° se comparte)."""
+
+    def setUp(self):
+        from .models import DirectorCarrera
+        self.carrera = Carrera.objects.create(nombre='Electrónica Dictado', codigo='DIC01', duracion_anos=5)
+        self.plan_a = PlanEstudio.objects.create(carrera=self.carrera, codigo='A',
+                                                 dicta_ano_3=False, dicta_ano_4=False, dicta_ano_5=False)
+        self.plan_b = PlanEstudio.objects.create(carrera=self.carrera, codigo='B', dicta_ano_1=False)
+
+        def materia(plan, nombre, ano, con_horario=True):
+            m = Materia.objects.create(plan=plan, nombre=nombre, ano=ano, cuatrimestre=1)
+            if con_horario:
+                h = Horario.objects.create(materia=m, primer_dia_actividades=datetime.date(2026, 3, 9))
+                HorarioBloque.objects.create(horario=h, dia_semana='lunes',
+                                             hora_inicio=datetime.time(8), hora_fin=datetime.time(10))
+            return m
+
+        self.a1 = materia(self.plan_a, 'A Primero', 1)
+        self.a2 = materia(self.plan_a, 'A Segundo', 2)
+        self.a3 = materia(self.plan_a, 'A Tercero', 3, con_horario=False)  # no se dicta
+        self.b1 = materia(self.plan_b, 'B Primero', 1, con_horario=False)  # no se dicta
+        self.b2 = materia(self.plan_b, 'B Segundo', 2)
+        self.b3 = materia(self.plan_b, 'B Tercero', 3, con_horario=False)
+
+        self.director = User.objects.create_user('dir.dictado', password='x')
+        self.director.groups.add(Group.objects.get(name='director'))
+        DirectorCarrera.objects.create(usuario=self.director, carrera=self.carrera)
+
+    def test_modelo(self):
+        self.assertEqual(self.plan_a.anos_dictados, [1, 2])
+        self.assertEqual(self.plan_b.anos_dictados, [2, 3, 4, 5])
+        self.assertTrue(self.a2.en_dictado)
+        self.assertFalse(self.a3.en_dictado)
+        from .models import q_materias_en_dictado
+        en_dictado = set(Materia.objects.filter(plan__carrera=self.carrera)
+                         .filter(q_materias_en_dictado()).values_list('nombre', flat=True))
+        self.assertEqual(en_dictado, {'A Primero', 'A Segundo', 'B Segundo', 'B Tercero'})
+
+    def test_calendario_publico(self):
+        url = reverse('carrera_detail', args=[self.carrera.pk])
+        resp = self.client.get(url, {'ano': 1})
+        self.assertContains(resp, 'A Primero')
+        self.assertNotContains(resp, 'B Primero')
+
+        resp = self.client.get(url, {'ano': 2})  # se dicta con los dos planes
+        self.assertContains(resp, 'A Segundo')
+        self.assertContains(resp, 'B Segundo')
+        self.assertContains(resp, 'se dicta con más de un plan')
+        self.assertContains(resp, '(Plan A)')
+
+        # Ningún plan dicta 5° → aviso
+        PlanEstudio.objects.filter(pk=self.plan_b.pk).update(dicta_ano_5=False)
+        self.assertContains(self.client.get(url, {'ano': 5}), 'no se está dictando actualmente')
+
+    def test_gestionar_horarios_y_reportes(self):
+        self.client.force_login(self.director)
+        url = reverse('horario_materia_list')
+        resp = self.client.get(url, {'carrera': self.carrera.pk})
+        self.assertContains(resp, 'B Tercero')
+        self.assertNotContains(resp, 'A Tercero')
+        self.assertNotContains(resp, 'B Primero')
+
+        resp = self.client.get(url, {'carrera': self.carrera.pk, 'incluir_no_dictados': 'on'})
+        self.assertContains(resp, 'A Tercero')
+        self.assertContains(resp, 'No se dicta')
+
+        # Panel del director: 4 materias en dictado, 3 con horario, 1 sin horario (B Tercero)
+        resp = self.client.get(reverse('panel_dashboard'))
+        carrera = resp.context['carreras_dirigidas'][0]
+        self.assertEqual((carrera.n_materias, carrera.n_con_horario, carrera.n_sin_horario), (4, 3, 1))
+
+        admin = User.objects.create_user('admin.dictado', password='x')
+        admin.groups.add(Group.objects.get(name='admin'))
+        self.client.force_login(admin)
+        resp = self.client.get(reverse('reporte_sin_horario'), {'carrera': self.carrera.pk})
+        self.assertContains(resp, 'B Tercero')
+        self.assertNotContains(resp, 'A Tercero')
+        self.assertNotContains(resp, 'B Primero')
+
+        self.client.force_login(User.objects.create_superuser('root2', 'r@example.com', 'x'))
+        self.assertEqual(self.client.get(reverse('admin:horarios_planestudio_changelist')).status_code, 200)
